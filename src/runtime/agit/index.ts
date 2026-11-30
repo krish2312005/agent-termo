@@ -198,7 +198,15 @@ function currentHead(root: string): string {
 }
 
 function isClean(root: string): boolean {
-  return git(root, ["status", "--porcelain=v1", "--untracked-files=all"]) === "";
+  const changes = git(root, ["status", "--porcelain=v1", "--untracked-files=all"])
+    .split(/\r?\n/).filter(Boolean);
+  // Runtime metadata and dependency trees are never project source changes.
+  return changes.every((line) => !/^\?\? (?:\.agent-termo\/|node_modules\/?$)/.test(line));
+}
+
+function repositoryCommonRoot(projectPath: string): string {
+  const commonDirectory = git(projectPath, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  return dirname(commonDirectory);
 }
 
 function readActiveTask(root: string): AgitTask | undefined {
@@ -372,7 +380,7 @@ export async function createAgitAgentWorktree(
 }
 
 export async function syncAgitAgentWorktree(worktree: AgitAgentWorktree): Promise<void> {
-  const root = repositoryRoot(worktree.path);
+  const root = repositoryCommonRoot(worktree.path);
   await withRepositoryLock(root, () => {
     if (!isClean(worktree.path)) throw new Error("The agent worktree contains uncommitted changes before its next turn.");
     const parentHead = git(worktree.path, ["rev-parse", worktree.parentBranch]);
