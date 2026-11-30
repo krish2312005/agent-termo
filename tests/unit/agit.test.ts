@@ -116,6 +116,21 @@ describe("Agit Git-native history", () => {
     expect(listAgitHistory(root, "agents").some((item) => item.hash === result.commit!.hash)).toBe(true);
   });
 
+  it("treats a successful agent with no workspace changes as a completed no-op", async () => {
+    const { root } = createRepository();
+    beginAgitTask(root, "Inspect the project", "session-noop");
+    const worktree = await createAgitAgentWorktree(root, "review-agent", "Inspect the project", "agent-noop", {});
+    expect(worktree).toBeDefined();
+
+    const result = await finishAgitAgentWorktree(root, worktree!, "session-noop", "Completed inspection", {
+      status: "completed",
+    }, true);
+
+    expect(result.merged).toBe(true);
+    expect(result.commit).toBeUndefined();
+    expect(result.message).toContain("nothing needed merging");
+  });
+
   it("keeps incomplete agent work on its own branch instead of merging it", async () => {
     const { root } = createRepository();
     beginAgitTask(root, "Implement search", "session-9012");
