@@ -1442,7 +1442,7 @@ async function runDelegatedAgent(
 		loadTimeline(projectRoot),
 	]);
 	const delegatedMessages: ConversationMessage[] = [
-		{ id: crypto.randomUUID(), role: 'system', content: buildSystemPrompt(projectMemory, projectTimeline, projectRoot, agent.systemPrompt, [], loadTermoInstructions(projectRoot), loadSkillCatalogPrompt(projectRoot)), timestamp: new Date(), agent: agent.name },
+		{ id: crypto.randomUUID(), role: 'system', content: buildSystemPrompt(projectMemory, projectTimeline, workspaceRoot, agent.systemPrompt, [], loadTermoInstructions(projectRoot), loadSkillCatalogPrompt(projectRoot)), timestamp: new Date(), agent: agent.name },
 		{
 			id: crypto.randomUUID(),
 			role: 'user',
