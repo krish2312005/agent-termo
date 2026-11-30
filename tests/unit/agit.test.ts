@@ -121,6 +121,7 @@ describe("Agit Git-native history", () => {
     beginAgitTask(root, "Implement search", "session-9012");
     const worktree = await createAgitAgentWorktree(root, "search-agent", "Implement search", "agent-2", {});
     expect(worktree).toBeDefined();
+    mkdirSync(join(worktree!.path, "src"), { recursive: true });
 
     writeFileSync(join(worktree!.path, "src", "draft.ts"), "export const draft = true;\n", "utf8");
     const result = await finishAgitAgentWorktree(root, worktree!, "session-9012", "Partial search implementation", {
