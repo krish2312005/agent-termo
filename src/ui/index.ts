@@ -8,6 +8,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import { loadMemory, loadTimeline } from "../memory/index.js";
 import { getSubAgent, listSubAgents, subscribeSubAgents } from "../runtime/subagents.js";
 import { buildInspector, formatDuration, statusIcon } from "./subagent-view.js";
+import { ROLES } from "./theme.js";
 import {
   appendAssistantDelta,
   appendLog,
@@ -173,7 +174,7 @@ export class MarkdownPrinter {
       this.beforeFirstOutput?.();
       appendLog("\n", "markdown");
     }
-    const prefix = this.first ? c.magenta("● ") : this.partialLine ? "" : "  ";
+    const prefix = this.first ? c.hex(ROLES.brand)("● ") : this.partialLine ? "" : "  ";
     this.first = false;
     appendLog(prefix + this.render(this.pending), "markdown");
     this.pending = "";
@@ -192,7 +193,7 @@ export class MarkdownPrinter {
       this.beforeFirstOutput?.();
       appendLog("\n", "markdown");
     }
-    const prefix = this.first ? c.magenta("● ") : this.partialLine ? "" : "  ";
+    const prefix = this.first ? c.hex(ROLES.brand)("● ") : this.partialLine ? "" : "  ";
     this.first = false;
     appendLog(blank && !this.inCode ? "\n" : prefix + this.render(line) + "\n", "markdown");
     this.partialLine = false;
@@ -206,14 +207,14 @@ export class MarkdownPrinter {
     }
     if (this.inCode) return c.dim("│ ") + c.cyan(line.replace(/\t/g, "  "));
     const heading = /^(#{1,6})\s+(.*)$/.exec(line);
-    if (heading) return c.bold.magenta(inline(heading[2] ?? ""));
+    if (heading) return c.hex(ROLES.brand).bold(inline(heading[2] ?? ""));
     if (/^\s*([-*_])\1{2,}\s*$/.test(line)) return c.dim("─".repeat(Math.min(40, terminalWidth() - 4)));
     const task = /^(\s*)[-*+]\s+\[([ xX])\]\s+(.*)$/.exec(line);
-    if (task) return (task[1] ?? "") + c.magenta(task[2]?.toLowerCase() === "x" ? "☑" : "☐") + " " + inline(task[3] ?? "");
+    if (task) return (task[1] ?? "") + c.hex(ROLES.brand)(task[2]?.toLowerCase() === "x" ? "☑" : "☐") + " " + inline(task[3] ?? "");
     const bullet = /^(\s*)[-*+]\s+(.*)$/.exec(line);
-    if (bullet) return (bullet[1] ?? "") + c.magenta("•") + " " + inline(bullet[2] ?? "");
+    if (bullet) return (bullet[1] ?? "") + c.hex(ROLES.brand)("•") + " " + inline(bullet[2] ?? "");
     const numbered = /^(\s*)(\d+)[.)]\s+(.*)$/.exec(line);
-    if (numbered) return (numbered[1] ?? "") + c.magenta(numbered[2] + ".") + " " + inline(numbered[3] ?? "");
+    if (numbered) return (numbered[1] ?? "") + c.hex(ROLES.brand)(numbered[2] + ".") + " " + inline(numbered[3] ?? "");
     if (/^\s*\|?(?:\s*:?-+:?\s*\|)+\s*$/.test(line)) return c.dim("─".repeat(Math.min(terminalWidth() - 4, 80)));
     if (/^\s*\|.*\|\s*$/.test(line)) {
       const cells = line.trim().replace(/^\||\|$/g, "").split("|").map((cell) => inline(cell.trim()));
