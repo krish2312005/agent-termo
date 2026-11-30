@@ -201,7 +201,10 @@ function isClean(root: string): boolean {
   const changes = git(root, ["status", "--porcelain=v1", "--untracked-files=all"])
     .split(/\r?\n/).filter(Boolean);
   // Runtime metadata and dependency trees are never project source changes.
-  return changes.every((line) => !/^\?\? (?:\.agent-termo\/|node_modules\/?$)/.test(line));
+  return changes.every((line) =>
+    !/^\?\? \.agent-termo\/(?:agit|checkpoints|sessions|logs)(?:\/|$)/.test(line) &&
+    !/^\?\? node_modules\/?$/.test(line),
+  );
 }
 
 function repositoryCommonRoot(projectPath: string): string {
@@ -223,8 +226,14 @@ function readActiveTask(root: string): AgitTask | undefined {
 function stageWorkspace(root: string): void {
   git(root, [
     "add", "-A", "--", ".",
-    ":(exclude).agent-termo",
-    ":(exclude)**/.agent-termo/**",
+    ":(exclude).agent-termo/agit/**",
+    ":(exclude)**/.agent-termo/agit/**",
+    ":(exclude).agent-termo/checkpoints/**",
+    ":(exclude)**/.agent-termo/checkpoints/**",
+    ":(exclude).agent-termo/sessions/**",
+    ":(exclude)**/.agent-termo/sessions/**",
+    ":(exclude).agent-termo/logs/**",
+    ":(exclude)**/.agent-termo/logs/**",
     ":(exclude)node_modules",
     ":(exclude)**/node_modules/**",
     ":(exclude)**/.env",
