@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync, existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, unlinkSync, writeFileSync,
 } from "node:fs";
-import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, resolve } from "node:path";
 
 const STATE_VERSION = 1;
 const MAX_GIT_OUTPUT = 20 * 1024 * 1024;
