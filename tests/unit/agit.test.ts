@@ -73,6 +73,9 @@ describe("Agit Git-native history", () => {
     });
 
     expect(commit?.subject).toBe("[MAIN] Implement login");
+    expect(runGit(root, ["show", "-s", "--format=%an", commit!.hash])).toBe("Test Developer");
+    expect(runGit(root, ["show", "-s", "--format=%B", commit!.hash]))
+      .toContain("Co-authored-by: Agent-Termo <agent-termo@users.noreply.github.com>");
     expect(showAgitFile(root, commit!.hash, "src/login.ts")).toBe("export const login = true;\n");
     expect(showAgitFile(root, commit!.hash, ".agent-termo/skills/demo/SKILL.md")).toBe("# Demo skill\n");
     expect(loadAgitState(root, commit!.hash)).toMatchObject({
@@ -81,6 +84,27 @@ describe("Agit Git-native history", () => {
       sessionId: "session-1234",
     });
     expect(runGit(root, ["rev-parse", "main"])).toBe(initial);
+  });
+
+  it("uses the configured GitHub co-author identity", async () => {
+    const { root } = createRepository();
+    beginAgitTask(root, "Configure co-author", "session-coauthor");
+    writeFileSync(join(root, "src", "coauthor.ts"), "export const coauthor = true;\n", "utf8");
+
+    const previousName = process.env.AGENT_TERMO_COAUTHOR_NAME;
+    const previousEmail = process.env.AGENT_TERMO_COAUTHOR_EMAIL;
+    process.env.AGENT_TERMO_COAUTHOR_NAME = "Agent-Termo Bot";
+    process.env.AGENT_TERMO_COAUTHOR_EMAIL = "123456+agent-termo[bot]@users.noreply.github.com";
+    try {
+      const commit = await commitAgitWorkspace(root, "Configure co-author", { messages: [] });
+      expect(runGit(root, ["show", "-s", "--format=%B", commit!.hash]))
+        .toContain("Co-authored-by: Agent-Termo Bot <123456+agent-termo[bot]@users.noreply.github.com>");
+    } finally {
+      if (previousName === undefined) delete process.env.AGENT_TERMO_COAUTHOR_NAME;
+      else process.env.AGENT_TERMO_COAUTHOR_NAME = previousName;
+      if (previousEmail === undefined) delete process.env.AGENT_TERMO_COAUTHOR_EMAIL;
+      else process.env.AGENT_TERMO_COAUTHOR_EMAIL = previousEmail;
+    }
   });
 
   it("isolates a sub-agent in a worktree, commits its work, and merges it into the task branch", async () => {
@@ -105,6 +129,12 @@ describe("Agit Git-native history", () => {
 
     expect(result.merged).toBe(true);
     expect(result.commit?.subject).toContain("[AGENT:backend-expert]");
+    expect(runGit(root, ["show", "-s", "--format=%an", result.commit!.hash])).toBe("Test Developer");
+    expect(runGit(root, ["show", "-s", "--format=%B", result.commit!.hash]))
+      .toContain("Co-authored-by: Agent-Termo <agent-termo@users.noreply.github.com>");
+    const mergeHash = runGit(root, ["rev-parse", "HEAD"]);
+    expect(runGit(root, ["show", "-s", "--format=%B", mergeHash]))
+      .toContain("Co-authored-by: Agent-Termo <agent-termo@users.noreply.github.com>");
     expect(readFileSync(join(root, "src", "agent-work.ts"), "utf8")).toBe("export const agentWork = true;\n");
     expect(runGit(root, ["rev-parse", "main"])).toBe(initial);
     expect(runGit(root, ["log", "--format=%s", "-n", "1"])).toContain("Merge");
