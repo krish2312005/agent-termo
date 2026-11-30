@@ -203,8 +203,8 @@ function isClean(root: string): boolean {
     .split(/\r?\n/).filter(Boolean);
   // Agent-Termo runtime folders and dependency trees are not project source.
   return changes.every((line) =>
-    !/^\?\? \.agent-termo\/(?!skills(?:\/|$))/.test(line) &&
-    !/^\?\? node_modules\/?$/.test(line),
+    /^\?\? \.agent-termo\/(?!skills(?:\/|$))/.test(line) ||
+    /^\?\? (?:.*\/)?node_modules\/?$/.test(line),
   );
 }
 
@@ -568,7 +568,9 @@ export function listAgitTree(projectPath: string, commitId: string, directory = 
   const root = repositoryRoot(projectPath);
   const hash = resolveCommit(root, commitId);
   const prefix = directory ? safeRepositoryPath(directory) + "/" : "";
-  const output = git(root, ["ls-tree", "-r", "--name-only", hash, "--", prefix]);
+  const args = ["ls-tree", "-r", "--name-only", hash];
+  if (prefix) args.push("--", prefix);
+  const output = git(root, args);
   return output.split(/\r?\n/).filter(Boolean);
 }
 
