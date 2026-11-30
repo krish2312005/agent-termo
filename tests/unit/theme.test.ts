@@ -188,7 +188,16 @@ describe("Emerald-accent palette", () => {
     }
   });
 
-  it("removes all former copper accents from live source files", () => {\n    for (const file of sourceFiles) {\n      const content = readLower(file);\n      for (const hex of COPPER_HEXES) {\n        expect(content, `${file} contains former copper accent ${hex}`).not.toContain(hex);\n      }\n    }\n  });\n\n  it("uses semantic Warm Terminal roles and graph colors in the Git dashboard", () => {
+  it("removes all former copper accents from live source files", () => {
+    for (const file of sourceFiles) {
+      const content = readLower(file);
+      for (const hex of COPPER_HEXES) {
+        expect(content, `${file} contains former copper accent ${hex}`).not.toContain(hex);
+      }
+    }
+  });
+
+  it("uses semantic Warm Terminal roles and graph colors in the Git dashboard", () => {
     const dashboard = readFileSync(gitDashboardFile, "utf8");
     expect(dashboard).toContain('from "./theme.js"');
     expect(dashboard).toContain("GIT_GRAPH_COLORS");
