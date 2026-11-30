@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
-  chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync,
+  chmodSync, existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 
@@ -9,6 +9,22 @@ const STATE_VERSION = 1;
 const MAX_GIT_OUTPUT = 20 * 1024 * 1024;
 const AGIT_AUTHOR = "Agent-Termo";
 const AGIT_EMAIL = "agent-termo@users.noreply.github.com";
+const repositoryLocks = new Map<string, Promise<void>>();
+
+async function withRepositoryLock<T>(root: string, operation: () => T | Promise<T>): Promise<T> {
+  const previous = repositoryLocks.get(root) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolveLock) => { release = resolveLock; });
+  repositoryLocks.set(root, current);
+  await previous;
+  try {
+    return await operation();
+  } finally {
+    release();
+    if (repositoryLocks.get(root) === current) repositoryLocks.delete(root);
+  }
+}
+
 const GIT_ENV_KEYS = [
   "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX",
   "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG_PARAMETERS",
@@ -201,6 +217,8 @@ function stageWorkspace(root: string): void {
     "add", "-A", "--", ".",
     ":(exclude).agent-termo",
     ":(exclude)**/.agent-termo/**",
+    ":(exclude)node_modules",
+    ":(exclude)**/node_modules/**",
     ":(exclude)**/.env",
     ":(exclude)**/.env.*",
     ":(exclude)**/*.pem",
@@ -283,13 +301,12 @@ export function getActiveAgitTask(projectPath: string): AgitTask | undefined {
   }
 }
 
-export function commitAgitWorkspace(
-  projectPath: string,
+function commitAgitWorkspaceUnlocked(
+  root: string,
   message: string,
   state: unknown,
   kind: "main" | "merge" = "main",
 ): AgitCommit | undefined {
-  const root = repositoryRoot(projectPath);
   const task = readActiveTask(root);
   if (!task) return undefined;
   stageWorkspace(root);
@@ -306,49 +323,69 @@ export function commitAgitWorkspace(
   return commit;
 }
 
+export async function commitAgitWorkspace(
+  projectPath: string,
+  message: string,
+  state: unknown,
+  kind: "main" | "merge" = "main",
+): Promise<AgitCommit | undefined> {
+  const root = repositoryRoot(projectPath);
+  return withRepositoryLock(root, () => commitAgitWorkspaceUnlocked(root, message, state, kind));
+}
+
 function worktreePathFor(root: string, id: string): string {
   const key = createHash("sha256").update(root).digest("hex").slice(0, 12);
   return resolve(dirname(root), ".agent-termo-worktrees", basename(root), key, slug(id, 64));
 }
 
-export function createAgitAgentWorktree(
+export async function createAgitAgentWorktree(
   projectPath: string,
   agentName: string,
   taskText: string,
   agentId: string,
   parentState: unknown,
-): AgitAgentWorktree | undefined {
+): Promise<AgitAgentWorktree | undefined> {
   const root = repositoryRoot(projectPath);
-  const task = readActiveTask(root);
-  if (!task) return undefined;
+  return withRepositoryLock(root, () => {
+    const task = readActiveTask(root);
+    if (!task) return undefined;
 
-  // Capture parent-agent work before creating a child from its current HEAD.
-  commitAgitWorkspace(root, "Checkpoint before delegating to " + agentName, parentState);
+    // Capture parent-agent work before creating a child from its current HEAD.
+    commitAgitWorkspaceUnlocked(root, "Checkpoint before delegating to " + agentName, parentState);
 
-  const branch = "agent/" + slug(agentName) + "-" + slug(agentId, 24);
-  const worktree = worktreePathFor(root, agentId);
-  if (existsSync(worktree)) throw new Error("Agit worktree path already exists: " + worktree);
-  git(root, ["check-ref-format", "--branch", branch]);
-  mkdirSync(dirname(worktree), { recursive: true });
-  git(root, ["worktree", "add", "--no-checkout", "-b", branch, worktree, task.branch]);
-  git(worktree, ["checkout", branch]);
-  mkdirSync(resolve(worktree, ".agent-termo"), { recursive: true, mode: 0o700 });
+    const branch = "agent/" + slug(agentName) + "-" + slug(agentId, 24);
+    const worktree = worktreePathFor(root, agentId);
+    if (existsSync(worktree)) throw new Error("Agit worktree path already exists: " + worktree);
+    git(root, ["check-ref-format", "--branch", branch]);
+    mkdirSync(dirname(worktree), { recursive: true });
+    git(root, ["worktree", "add", "-b", branch, worktree, task.branch]);
+    mkdirSync(resolve(worktree, ".agent-termo"), { recursive: true, mode: 0o700 });
+    const dependencies = resolve(root, "node_modules");
+    if (existsSync(dependencies)) {
+      const target = resolve(worktree, "node_modules");
+      try { symlinkSync(dependencies, target, process.platform === "win32" ? "junction" : "dir"); }
+      catch { /* The agent can still install dependencies in its isolated worktree. */ }
+    }
 
-  return { path: worktree, branch, parentBranch: task.branch, agentId, agentName, task: taskText };
+    return { path: worktree, branch, parentBranch: task.branch, agentId, agentName, task: taskText };
+  });
 }
 
-export function syncAgitAgentWorktree(worktree: AgitAgentWorktree): void {
-  if (!isClean(worktree.path)) throw new Error("The agent worktree contains uncommitted changes before its next turn.");
-  const parentHead = git(worktree.path, ["rev-parse", worktree.parentBranch]);
-  const agentHead = currentHead(worktree.path);
-  if (parentHead === agentHead) return;
-  try {
-    git(worktree.path, ["merge-base", "--is-ancestor", worktree.parentBranch, "HEAD"]);
-    return;
-  } catch {
-    // The parent branch has advanced since this agent's previous turn.
-  }
-  git(worktree.path, ["-c", "user.name=" + AGIT_AUTHOR, "-c", "user.email=" + AGIT_EMAIL, "merge", "--no-edit", worktree.parentBranch]);
+export async function syncAgitAgentWorktree(worktree: AgitAgentWorktree): Promise<void> {
+  const root = repositoryRoot(worktree.path);
+  await withRepositoryLock(root, () => {
+    if (!isClean(worktree.path)) throw new Error("The agent worktree contains uncommitted changes before its next turn.");
+    const parentHead = git(worktree.path, ["rev-parse", worktree.parentBranch]);
+    const agentHead = currentHead(worktree.path);
+    if (parentHead === agentHead) return;
+    try {
+      git(worktree.path, ["merge-base", "--is-ancestor", worktree.parentBranch, "HEAD"]);
+      return;
+    } catch {
+      // The parent branch has advanced since this agent's previous turn.
+    }
+    git(worktree.path, ["-c", "user.name=" + AGIT_AUTHOR, "-c", "user.email=" + AGIT_EMAIL, "merge", "--no-edit", worktree.parentBranch]);
+  });
 }
 
 function snapshotForAgent(
@@ -367,61 +404,63 @@ function snapshotForAgent(
   };
 }
 
-export function finishAgitAgentWorktree(
+export async function finishAgitAgentWorktree(
   projectPath: string,
   worktree: AgitAgentWorktree,
   sessionId: string,
   message: string,
   state: unknown,
   mergeIntoParent: boolean,
-): { commit?: AgitCommit; merged: boolean; message: string } {
+): Promise<{ commit?: AgitCommit; merged: boolean; message: string }> {
   const root = repositoryRoot(projectPath);
-  if (!existsSync(worktree.path)) throw new Error("Agit agent worktree no longer exists: " + worktree.path);
-  stageWorkspace(worktree.path);
-  const commit = commitStaged(worktree.path, "[AGENT:" + slug(worktree.agentName, 32) + "] " + message);
-  if (commit) saveState(root, snapshotForAgent(worktree, sessionId, state), commit.hash);
-  if (!mergeIntoParent) {
-    return {
-      commit,
-      merged: false,
-      message: commit
-        ? "Agent changes were committed on " + worktree.branch + " and retained for inspection; they were not merged because the agent did not complete successfully."
-        : "The agent worktree had no changes to commit.",
-    };
-  }
+  return withRepositoryLock(root, () => {
+    if (!existsSync(worktree.path)) throw new Error("Agit agent worktree no longer exists: " + worktree.path);
+    stageWorkspace(worktree.path);
+    const commit = commitStaged(worktree.path, "[AGENT:" + slug(worktree.agentName, 32) + "] " + message);
+    if (commit) saveState(root, snapshotForAgent(worktree, sessionId, state), commit.hash);
+    if (!mergeIntoParent) {
+      return {
+        commit,
+        merged: false,
+        message: commit
+          ? "Agent changes were committed on " + worktree.branch + " and retained for inspection; they were not merged because the agent did not complete successfully."
+          : "The agent worktree had no changes to commit.",
+      };
+    }
 
-  if (!commit) return { merged: false, message: "The agent produced no committable changes; its branch was left untouched." };
+    if (!commit) return { merged: false, message: "The agent produced no committable changes; its branch was left untouched." };
 
-  // Preserve any main-agent changes before merging the isolated child branch.
-  commitAgitWorkspace(root, "Checkpoint before merging " + worktree.agentName, state);
-  try {
-    git(root, [
-      "-c", "user.name=" + AGIT_AUTHOR,
-      "-c", "user.email=" + AGIT_EMAIL,
-      "merge", "--no-ff", "--no-edit", worktree.branch,
-    ]);
-  } catch (error) {
-    try { git(root, ["merge", "--abort"]); } catch { /* There may be no merge in progress. */ }
-    return {
-      commit,
-      merged: false,
-      message: "Agent commit " + commit.shortHash + " is preserved on " + worktree.branch +
-        " but could not be merged automatically: " + (error instanceof Error ? error.message : String(error)),
-    };
-  }
+    // Preserve any main-agent changes before merging the isolated child branch.
+    commitAgitWorkspaceUnlocked(root, "Checkpoint before merging " + worktree.agentName, state);
+    try {
+      git(root, [
+        "-c", "user.name=" + AGIT_AUTHOR,
+        "-c", "user.email=" + AGIT_EMAIL,
+        "merge", "--no-ff", "--no-edit", worktree.branch,
+      ]);
+    } catch (error) {
+      try { git(root, ["merge", "--abort"]); } catch { /* There may be no merge in progress. */ }
+      return {
+        commit,
+        merged: false,
+        message: "Agent commit " + commit.shortHash + " is preserved on " + worktree.branch +
+          " but could not be merged automatically: " + (error instanceof Error ? error.message : String(error)),
+      };
+    }
 
-  const mergeHash = currentHead(root);
-  saveState(root, {
-    kind: "merge",
-    sessionId,
-    branch: worktree.parentBranch,
-    agentName: worktree.agentName,
-    agentId: worktree.agentId,
-    task: "Merged agent contribution: " + worktree.task,
-    state,
-  }, mergeHash);
+    const mergeHash = currentHead(root);
+    saveState(root, {
+      kind: "merge",
+      sessionId,
+      branch: worktree.parentBranch,
+      agentName: worktree.agentName,
+      agentId: worktree.agentId,
+      task: "Merged agent contribution: " + worktree.task,
+      state,
+    }, mergeHash);
 
-  return { commit, merged: true, message: "Merged " + commit.shortHash + " from " + worktree.branch + " into " + worktree.parentBranch + "." };
+    return { commit, merged: true, message: "Merged " + commit.shortHash + " from " + worktree.branch + " into " + worktree.parentBranch + "." };
+  });
 }
 
 function resolveCommit(root: string, value: string): string {
