@@ -5,7 +5,8 @@
   "type": "module",
   "main": "dist/cli.js",
   "bin": {
-    "agent-termo": "./bin/agent-termo.js"
+    "agent-termo": "./bin/agent-termo.js",
+    "termo": "./bin/agent-termo.js"
   },
   "scripts": {
     "dev": "bun --watch src/cli.ts",

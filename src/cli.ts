@@ -5,6 +5,7 @@ import "@opentui/solid/preload";
 // =============================================================================
 
 import { Command } from 'commander';
+import { resolve } from 'node:path';
 import { runRepl } from './main.js';
 import { installTerminalTitle } from './ui/terminal-title.js';
 import { getConfig, saveNimApiKey } from './utils/config.js';
@@ -19,6 +20,16 @@ import {
   type McpConfigScope,
 } from './runtime/mcp.js';
 import pkg from '../package.json' with { type: 'json' };
+import {
+  checkoutAgitVersion,
+  diffAgitVersions,
+  formatAgitState,
+  getActiveAgitTask,
+  listAgitBranches,
+  listAgitHistory,
+  listAgitTree,
+  showAgitFile,
+} from './runtime/agit/index.js';
 
 const program = new Command();
 
@@ -246,6 +257,97 @@ mcp.command('test <name>')
     const tools = await testMcpServer(process.cwd(), name);
     console.log('Connected to "' + name + '". Discovered ' + tools.length + ' tools:');
     for (const tool of tools) console.log('  - ' + tool);
+  });
+
+
+const agitProject = (value?: string): string => resolve(value || process.cwd());
+
+program.command('log')
+  .description('Show developer and Agent-Termo commit history')
+  .argument('[project]', 'Project directory', process.cwd())
+  .option('--agents', 'Show only sub-agent commits')
+  .option('--main', 'Show only main-agent commits')
+  .option('-n, --limit <count>', 'Maximum number of commits', '100')
+  .action((project: string, options: { agents?: boolean; main?: boolean; limit: string }) => {
+    if (options.agents && options.main) throw new Error('Choose either --agents or --main, not both.');
+    const filter = options.agents ? 'agents' : options.main ? 'main' : 'all';
+    const commits = listAgitHistory(agitProject(project), filter, Number(options.limit));
+    if (commits.length === 0) {
+      console.log('No matching commits found.');
+      return;
+    }
+    console.log('\nAGIT HISTORY\n');
+    for (const commit of commits) {
+      console.log(commit.shortHash + '  ' + commit.timestamp.replace('T', ' ').replace('Z', '') + '  ' + commit.subject);
+    }
+  });
+
+program.command('diff <from> <to>')
+  .description('Compare files and agent state between two commits')
+  .argument('[project]', 'Project directory', process.cwd())
+  .action((from: string, to: string, project: string) => {
+    const result = diffAgitVersions(agitProject(project), from, to);
+    console.log('\nFILE DIFF\n' + result.fileDiff + '\n\n' + result.stateDiff);
+  });
+
+program.command('show <commit> <path>')
+  .description('Show a historical file without changing the workspace')
+  .argument('[project]', 'Project directory', process.cwd())
+  .action((commit: string, path: string, project: string) => {
+    process.stdout.write(showAgitFile(agitProject(project), commit, path));
+  });
+
+program.command('tree <commit>')
+  .description('List the complete tracked file tree at a commit')
+  .argument('[directory]', 'Limit the listing to a directory')
+  .argument('[project]', 'Project directory', process.cwd())
+  .action((commit: string, directory: string | undefined, project: string) => {
+    const files = listAgitTree(agitProject(project), commit, directory);
+    if (files.length === 0) console.log('(no tracked files)');
+    else for (const file of files) console.log(file);
+  });
+
+program.command('ls <commit> <directory>')
+  .description('List historical files under a directory')
+  .argument('[project]', 'Project directory', process.cwd())
+  .action((commit: string, directory: string, project: string) => {
+    const files = listAgitTree(agitProject(project), commit, directory);
+    if (files.length === 0) console.log('(empty directory or no tracked files)');
+    else for (const file of files) console.log(file);
+  });
+
+program.command('checkout <commit>')
+  .description('Restore the workspace to a commit and display its saved agent state')
+  .argument('[project]', 'Project directory', process.cwd())
+  .action((commit: string, project: string) => {
+    const result = checkoutAgitVersion(agitProject(project), commit);
+    console.log('\nWorkspace checked out at ' + result.hash.slice(0, 12) + ' (' + result.branch + ').');
+    if (result.state) console.log('\n' + formatAgitState(result.state));
+    else console.log('\nThis commit has no Agit agent-state snapshot.');
+    console.log('\nThis is historical inspection only. No live agent was resumed.');
+  });
+
+program.command('branches')
+  .description('List local and remote Git branches')
+  .argument('[project]', 'Project directory', process.cwd())
+  .action((project: string) => {
+    const branches = listAgitBranches(agitProject(project));
+    if (branches.length === 0) console.log('No branches found.');
+    else for (const branch of branches) console.log(branch);
+  });
+
+program.command('status')
+  .description('Show the current Agit-managed task branch')
+  .argument('[project]', 'Project directory', process.cwd())
+  .action((project: string) => {
+    const task = getActiveAgitTask(agitProject(project));
+    if (!task) console.log('No active Agit-managed task branch. Start an agent task from a clean Git working tree.');
+    else {
+      console.log('Agit task branch: ' + task.branch);
+      console.log('Base branch: ' + task.baseBranch);
+      console.log('Started: ' + task.startedAt);
+      console.log('Session: ' + task.sessionId);
+    }
   });
 
 async function main() {
