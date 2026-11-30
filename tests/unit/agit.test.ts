@@ -31,7 +31,15 @@ function createRepository(): { root: string; initial: string } {
   runGit(root, ["config", "user.name", "Test Developer"]);
   runGit(root, ["config", "user.email", "test@example.com"]);
   mkdirSync(join(root, "src"));
-  writeFileSync(join(root, ".gitignore"), ".agent-termo/\nnode_modules/\n", "utf8");
+  writeFileSync(join(root, ".gitignore"), [
+    "node_modules/",
+    ".agent-termo/",
+    "!.agent-termo/",
+    ".agent-termo/*",
+    "!.agent-termo/skills/",
+    "!.agent-termo/skills/**",
+    "",
+  ].join("\n"), "utf8");
   writeFileSync(join(root, "README.md"), "# Fixture\n", "utf8");
   runGit(root, ["add", "."]);
   runGit(root, ["commit", "-m", "Initial project"]);
@@ -57,6 +65,8 @@ describe("Agit Git-native history", () => {
     expect(runGit(root, ["rev-parse", "main"])).toBe(initial);
 
     writeFileSync(join(root, "src", "login.ts"), "export const login = true;\n", "utf8");
+    mkdirSync(join(root, ".agent-termo", "skills", "demo"), { recursive: true });
+    writeFileSync(join(root, ".agent-termo", "skills", "demo", "SKILL.md"), "# Demo skill\n", "utf8");
     const commit = await commitAgitWorkspace(root, "Implement login", {
       sessionId: "session-1234",
       messages: [{ role: "user", content: "Implement login" }],
@@ -64,6 +74,7 @@ describe("Agit Git-native history", () => {
 
     expect(commit?.subject).toBe("[MAIN] Implement login");
     expect(showAgitFile(root, commit!.hash, "src/login.ts")).toBe("export const login = true;\n");
+    expect(showAgitFile(root, commit!.hash, ".agent-termo/skills/demo/SKILL.md")).toBe("# Demo skill\n");
     expect(loadAgitState(root, commit!.hash)).toMatchObject({
       commit: commit!.hash,
       kind: "main",
