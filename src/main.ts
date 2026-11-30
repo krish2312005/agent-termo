@@ -1142,7 +1142,7 @@ async function runDelegatedTurn(session: DelegatedAgentSession, verificationText
 	// Initial runs keep the existing global Escape/Ctrl+C cancellation. A
 	// follow-up is cancelled only while its own agent is selected.
 	const shouldCancel = session.turnSeq > 1 ? (): boolean => getSelectedAgentId() === session.id : undefined;
-	const getCheckpointId = (): string => session.turnSeq > 1 ? ensureDelegatedCheckpoint(session) : session.initialCheckpointId();
+	const getCheckpointId = (): string => session.agitWorktree || session.turnSeq > 1 ? ensureDelegatedCheckpoint(session) : session.initialCheckpointId();
 	let finalText = '';
 	let lastNarration = '';
 	// Evidence for the completion gate: what the run actually wrote and ran,
@@ -1155,7 +1155,7 @@ async function runDelegatedTurn(session: DelegatedAgentSession, verificationText
 	let activityReportWritten = false;
 
 	try {
-		if (session.agitWorktree && session.turnSeq > 1) syncAgitAgentWorktree(session.agitWorktree);
+		if (session.agitWorktree && session.turnSeq > 1) await syncAgitAgentWorktree(session.agitWorktree);
 		for (let iteration = 0; Date.now() - started < DELEGATED_TIME_BUDGET_MS; iteration++) {
 			if (stopped()) return cancelDelegatedTurn(session, started, 'Stopped by the user.');
 			setSubAgentActivity(subId, 'waiting for the model', iteration + 1);
@@ -1313,7 +1313,7 @@ async function runDelegatedTurn(session: DelegatedAgentSession, verificationText
 				status: 'completed', startedAt: started, endedAt: Date.now(), entries: agentTranscripts.get(subId).filter((entry) => entry.at >= started),
 			});
 			activityReportWritten = true;
-			const checkpoint = finishAgitAgentWorktree(projectRoot, session.agitWorktree, session.id,
+			const checkpoint = await finishAgitAgentWorktree(projectRoot, session.agitWorktree, session.id,
 				'Completed: ' + verificationText.slice(0, 120), {
 					taskState: session.taskState, messages: delegatedMessages,
 					transcript: agentTranscripts.get(subId), activity: getSubAgent(subId), status: 'completed',
@@ -1327,7 +1327,7 @@ async function runDelegatedTurn(session: DelegatedAgentSession, verificationText
 		finishSubAgent(subId, 'completed', output);
 		appendDelegatedStatus(session, 'completed');
 		logAgentTermoTimeline(`Sub-agent ${session.agentName} completed delegated task: ${verificationText.slice(0, 120)}`, projectRoot);
-		void appendToTimeline(workspaceRoot, session.agentName, 'Delegated task completed', [`Task: ${verificationText.slice(0, 300)}`], [`Summary: ${output.replace(/\s+/g, ' ').slice(0, 400)}`]);
+		void appendToTimeline(projectRoot, session.agentName, 'Delegated task completed', [`Task: ${verificationText.slice(0, 300)}`], [`Summary: ${output.replace(/\s+/g, ' ').slice(0, 400)}`]);
 		const activityPath = agentActivityReportPath(session.agentName, session.id, session.turnSeq);
 		return {
 			id: session.toolCallId,
@@ -1340,7 +1340,7 @@ async function runDelegatedTurn(session: DelegatedAgentSession, verificationText
 		if (isRequestCancelled(error)) return cancelDelegatedTurn(session, started, 'Cancelled by the user.');
 		return failDelegatedTurn(session, started, error instanceof Error ? error.message : String(error));
 	} finally {
-		if (!session.disposed) {
+		if (!session.disposed && !activityReportWritten) {
 			try {
 				const activity = getSubAgent(subId);
 				await writeAgentActivityReport(workspaceRoot, {
@@ -1423,7 +1423,7 @@ async function runDelegatedAgent(
 	const subId = spawnSubAgent(toolCall.id, agent.name, task, 0, MAIN_AGENT_ID);
 	let agitWorktree: AgitAgentWorktree | undefined;
 	try {
-		agitWorktree = createAgitAgentWorktree(projectRoot, agent.name, task, subId, {
+		agitWorktree = await createAgitAgentWorktree(projectRoot, agent.name, task, subId, {
 			taskState, parentContext, parentConversationExcerpt: parentContext,
 		});
 	} catch (error) {
@@ -3966,7 +3966,7 @@ export async function runRepl(projectRoot?: string): Promise<void> {
 			if (agitTurnStarted) {
 				try {
 					persistSession();
-					const commit = commitAgitWorkspace(projectRoot, taskState.goal || 'Agent-Termo task', {
+					const commit = await commitAgitWorkspace(projectRoot, taskState.goal || 'Agent-Termo task', {
 						sessionId: session.id, taskState, messages: conversation,
 						activeAgentName: activeAgentName || 'main', model: nimClient.getModel(),
 						subAgents: listSubAgents(),
