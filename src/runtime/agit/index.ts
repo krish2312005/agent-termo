@@ -70,7 +70,7 @@ function cleanGitEnvironment(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   return env;
 }
 
-function git(cwd: string, args: string[]): string {
+function gitOutput(cwd: string, args: string[]): string {
   try {
     return execFileSync("git", args, {
       cwd,
@@ -79,12 +79,16 @@ function git(cwd: string, args: string[]): string {
       maxBuffer: MAX_GIT_OUTPUT,
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
-    }).trimEnd();
+    });
   } catch (error) {
     const failure = error as { stderr?: Buffer | string; message?: string };
     const detail = String(failure.stderr ?? failure.message ?? "Git command failed").trim();
     throw new Error(detail.slice(0, 1_200));
   }
+}
+
+function git(cwd: string, args: string[]): string {
+  return gitOutput(cwd, args).trimEnd();
 }
 
 function repositoryRoot(projectPath: string): string {
@@ -335,7 +339,13 @@ export function syncAgitAgentWorktree(worktree: AgitAgentWorktree): void {
   if (!isClean(worktree.path)) throw new Error("The agent worktree contains uncommitted changes before its next turn.");
   const parentHead = git(worktree.path, ["rev-parse", worktree.parentBranch]);
   const agentHead = currentHead(worktree.path);
-  if (parentHead === agentHead || git(worktree.path, ["merge-base", "--is-ancestor", worktree.parentBranch, "HEAD"]).length === 0) return;
+  if (parentHead === agentHead) return;
+  try {
+    git(worktree.path, ["merge-base", "--is-ancestor", worktree.parentBranch, "HEAD"]);
+    return;
+  } catch {
+    // The parent branch has advanced since this agent's previous turn.
+  }
   git(worktree.path, ["-c", "user.name=" + AGIT_AUTHOR, "-c", "user.email=" + AGIT_EMAIL, "merge", "--no-edit", worktree.parentBranch]);
 }
 
@@ -466,7 +476,7 @@ export function diffAgitVersions(projectPath: string, fromId: string, toId: stri
 }
 
 function safeRepositoryPath(value: string): string {
-  const path = value.trim();
+  const path = value.trim().replace(/[\\/]+$/, "");
   if (!path || path.includes("\0") || isAbsolute(path)) throw new Error("Provide a relative path inside the historical project.");
   const normalized = path.replace(/\\/g, "/");
   const parts = normalized.split("/");
@@ -481,7 +491,7 @@ export function showAgitFile(projectPath: string, commitId: string, filePath: st
   const hash = resolveCommit(root, commitId);
   const path = safeRepositoryPath(filePath);
   try {
-    return git(root, ["show", hash + ":" + path]);
+    return gitOutput(root, ["show", hash + ":" + path]);
   } catch (error) {
     throw new Error("Could not read " + path + " at " + hash.slice(0, 7) + ": " + (error instanceof Error ? error.message : String(error)));
   }
