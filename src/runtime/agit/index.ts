@@ -447,7 +447,7 @@ export async function finishAgitAgentWorktree(
       };
     }
 
-    if (!commit) return { merged: false, message: "The agent produced no committable changes; its branch was left untouched." };
+    if (!commit) return { merged: true, message: "The agent produced no new workspace changes; nothing needed merging." };
 
     // Preserve any main-agent changes before merging the isolated child branch.
     commitAgitWorkspaceUnlocked(root, "Checkpoint before merging " + worktree.agentName, state);
