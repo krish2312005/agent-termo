@@ -36,7 +36,7 @@ const SOURCE = {
   userSuccess: "#8FCB9B",
   info: "#8BB7D8",
   toolWaiting: "#79B8D1",
-  running: "#E2A078",
+  running: "#00BF63",
   error: "#E47D76",
   permissionAuto: "#FF5555",
   /** Diff add text; used on diffAddSurface. */
