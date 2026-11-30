@@ -164,7 +164,7 @@ export function buildInspector(a: SubAgentActivity, width: number, now: number =
 	const head = [
 		c.dim('Task    ') + clip(flat(a.task), room - 8),
 		c.dim('Status  ') + statusIcon(a.status) + ' ' + clip(statusText, room - 10),
-		c.dim('Now     ') + (isLive(a) ? c.hex(ROLES.detailText)(clip(now_, room - 8)) : clip(now_, room - 8)),
+		c.dim('Now     ') + (isLive(a) ? c.cyan(clip(now_, room - 8)) : clip(now_, room - 8)),
 	];
 
 	const body: string[] = [];
