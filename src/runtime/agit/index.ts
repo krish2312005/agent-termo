@@ -45,6 +45,7 @@ export interface AgitStartResult {
   branch?: string;
   reason?: string;
   reused?: boolean;
+  blocked?: boolean;
 }
 
 export interface AgitAgentWorktree {
@@ -285,7 +286,8 @@ export function beginAgitTask(projectPath: string, prompt: string, sessionId: st
   if (!isClean(root)) {
     return {
       managed: false,
-      reason: "The working tree has uncommitted changes. Agent branch automation was skipped to protect them; commit or preserve your changes before starting a managed run.",
+      reason: "The working tree has uncommitted changes. Commit or preserve them before starting an Agent-Termo coding task.",
+      blocked: true,
     };
   }
 
@@ -306,7 +308,7 @@ export function beginAgitTask(projectPath: string, prompt: string, sessionId: st
     writeJson(activeRunPath(root), task);
     return { managed: true, branch };
   } catch (error) {
-    return { managed: false, reason: error instanceof Error ? error.message : String(error) };
+    return { managed: false, reason: error instanceof Error ? error.message : String(error), blocked: true };
   }
 }
 
