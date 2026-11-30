@@ -32,7 +32,7 @@ const SOURCE = {
   mutedHeader: "#89827C",
   mutedPicker: "#8F8982",
   mutedCompletion: "#8EAAA8",
-  selection: "#F0B38D",
+  selection: "#00BF63",
   userSuccess: "#8FCB9B",
   info: "#8BB7D8",
   toolWaiting: "#79B8D1",
@@ -46,7 +46,7 @@ const SOURCE = {
   diffRemoveText: "#F0B4AE",
   diffRemoveSurface: "#3A1D1D",
   diffContextText: "#BDB6AE",
-  markdownHeading2: "#D7A27C",
+  markdownHeading2: "#00BF63",
   markdownRaw: "#9CCB9C",
 } as const;
 
@@ -98,7 +98,7 @@ export const ROLES = {
   userLabel: COLORS.userSuccess,
   userText: COLORS.userSuccess,
   assistantLabel: COLORS.border,
-  subagentLabel: COLORS.muted,
+  subagentLabel: COLORS.brand,
 
   composerBorder: COLORS.border,
   permissionAsk: COLORS.border,
