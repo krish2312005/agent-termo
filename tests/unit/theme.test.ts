@@ -40,8 +40,8 @@ const CARBON_FORGE_HEXES = [
   "#2F2521",
 ].map((hex) => hex.toLowerCase());
 
-/** The 25 Warm Terminal palette hexes; theme.ts is their only allowed source. */
-const WARM_HEXES = [
+/** Theme palette hexes; theme.ts is their only allowed source. */
+const THEME_HEXES = [
   "#11100F",
   "#6D625A",
   "#00BF63",
@@ -69,7 +69,7 @@ const WARM_HEXES = [
   "#9CCB9C",
 ].map((hex) => hex.toLowerCase());
 
-const WARM_PALETTE = {
+const EXPECTED_PALETTE = {
   background: "#11100F",
   border: "#6D625A",
   brand: "#00BF63",
@@ -97,7 +97,7 @@ const WARM_PALETTE = {
   markdownRaw: "#9CCB9C",
 } as const;
 
-const WARM_ROLES = {
+const EXPECTED_ROLES = {
   pageBackground: "#11100F",
   panelSurface: "#11100F",
   border: "#6D625A",
@@ -151,9 +151,9 @@ const WARM_ROLES = {
 
 const LIVE_UI_FILES = ["tui.tsx", "index.ts", "subagent-view.ts"];
 
-describe("Warm Terminal palette", () => {
+describe("Emerald-accent palette", () => {
   it("exports exactly the 25 warm palette tokens", () => {
-    expect(COLORS).toEqual(WARM_PALETTE);
+    expect(COLORS).toEqual(EXPECTED_PALETTE);
   });
 
   it("keeps Git graph lanes inside Warm Terminal accents without using green success as a lane color", () => {
@@ -177,12 +177,12 @@ describe("Warm Terminal palette", () => {
 
   it("is the only source of warm palette hexes under src", () => {
     const theme = readLower(themeFile);
-    for (const hex of WARM_HEXES) {
+    for (const hex of THEME_HEXES) {
       expect(theme, `theme.ts missing ${hex}`).toContain(hex);
     }
     for (const file of sourceFiles.filter((path) => path !== themeFile)) {
       const content = readLower(file);
-      for (const hex of WARM_HEXES) {
+      for (const hex of THEME_HEXES) {
         expect(content, `${file} contains ${hex}`).not.toContain(hex);
       }
     }
@@ -203,12 +203,12 @@ describe("Warm Terminal palette", () => {
   });
 });
 
-describe("Warm Terminal semantic roles", () => {
+describe("Emerald-accent semantic roles", () => {
   it("maps every role to the exact restored palette value", () => {
-    expect(ROLES).toEqual(WARM_ROLES);
+    expect(ROLES).toEqual(EXPECTED_ROLES);
   });
 
-  it("keeps selection distinct from brand and uses the warm accent roles", () => {
+  it("uses the emerald brand accent for selection and warm semantic roles", () => {
     expect(ROLES.selection).toBe("#00BF63");
     expect(ROLES.brand).toBe("#00BF63");
     expect(ROLES.selection).toBe(ROLES.brand);
@@ -247,7 +247,7 @@ describe("live UI call sites", () => {
 
   it("uses the theme's emerald roles in the sub-agent monitor", () => {
     const subagent = readUi("subagent-view.ts");
-    expect(subagent).toContain('import { ROLES } from "./theme.js"');
+    expect(subagent).toContain("import { ROLES } from './theme.js'");
     for (const role of ["brand", "selection", "statusRunning", "statusCompleted", "statusFailed"]) {
       expect(subagent).toContain(`ROLES.${role}`);
     }
