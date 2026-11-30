@@ -488,9 +488,11 @@ function resolveCommit(root: string, value: string): string {
 
 export function listAgitHistory(projectPath: string, filter: "all" | "agents" | "main" = "all", limit = 100): AgitCommit[] {
   const root = repositoryRoot(projectPath);
+  const count = Number.isFinite(limit) ? Math.trunc(limit) : 100;
+  const boundedLimit = Math.max(1, Math.min(500, count));
   const output = git(root, [
     "log", "--all", "--topo-order", "--date-order",
-    "--format=%H%x1f%h%x1f%cI%x1f%s%x1f%an%x1f%D", "-n", String(Math.max(1, Math.min(500, limit))),
+    "--format=%H%x1f%h%x1f%cI%x1f%s%x1f%an%x1f%D", "-n", String(boundedLimit),
   ]);
   return output.split(/\r?\n/).filter(Boolean).map((line) => {
     const [hash = "", shortHash = "", timestamp = "", subject = "", author = "", refs = ""] = line.split("\x1f");
@@ -538,7 +540,12 @@ function safeRepositoryPath(value: string): string {
   if (!path || path.includes("\0") || isAbsolute(path)) throw new Error("Provide a relative path inside the historical project.");
   const normalized = path.replace(/\\/g, "/");
   const parts = normalized.split("/");
-  if (parts.some((part) => !part || part === "." || part === "..") || parts[0] === ".git" || parts[0] === ".agent-termo") {
+  const isProjectSkill = parts[0] === ".agent-termo" && parts[1] === "skills";
+  if (
+    parts.some((part) => !part || part === "." || part === "..") ||
+    parts[0] === ".git" ||
+    (parts[0] === ".agent-termo" && !isProjectSkill)
+  ) {
     throw new Error("That path is not available for Agit inspection.");
   }
   return normalized;
