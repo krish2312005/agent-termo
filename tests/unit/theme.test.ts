@@ -40,6 +40,9 @@ const CARBON_FORGE_HEXES = [
   "#2F2521",
 ].map((hex) => hex.toLowerCase());
 
+/** Copper/orange accent values must not remain in live source files. */
+const COPPER_HEXES = ["#D99168", "#F0B38D", "#D7A27C", "#E2A078"].map((hex) => hex.toLowerCase());
+
 /** Theme palette hexes; theme.ts is their only allowed source. */
 const THEME_HEXES = [
   "#11100F",
@@ -152,11 +155,11 @@ const EXPECTED_ROLES = {
 const LIVE_UI_FILES = ["tui.tsx", "index.ts", "subagent-view.ts"];
 
 describe("Emerald-accent palette", () => {
-  it("exports exactly the 25 warm palette tokens", () => {
+  it("exports exactly the 25 theme palette tokens", () => {
     expect(COLORS).toEqual(EXPECTED_PALETTE);
   });
 
-  it("keeps Git graph lanes inside Warm Terminal accents without using green success as a lane color", () => {
+  it("keeps Git graph lane colors visually distinct", () => {
     expect(GIT_GRAPH_COLORS).toEqual([
       ROLES.brand,
       ROLES.info,
