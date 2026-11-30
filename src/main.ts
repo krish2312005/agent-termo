@@ -25,6 +25,14 @@ import { TOOL_DEFINITIONS } from './llm/tools.js';
 import { executeTool, applyFileChange, setTerminalHooks, killRunningTerminal } from './tools/index.js';
 import { appendToMemory, loadMemory, loadMemorySync, loadTimeline, loadTimelineSync, loadSessionLogContext, logToTimeline, logAgentTermoTimeline, appendToSessionLog, appendToTimeline } from './memory/index.js';
 import { createApprovalQueue } from './runtime/approval-queue.js';
+import {
+  beginAgitTask,
+  commitAgitWorkspace,
+  createAgitAgentWorktree,
+  finishAgitAgentWorktree,
+  syncAgitAgentWorktree,
+  type AgitAgentWorktree,
+} from './runtime/agit/index.js';
 
 const withApprovalPrompt = createApprovalQueue();
 // Set by the workspace's stop-all for the main agent; reset at each main turn.
@@ -56,6 +64,7 @@ import {
 	endSubAgentTool,
 	finishSubAgent,
 	getSubAgent,
+	listSubAgents,
 	resumeSubAgent,
 	setSubAgentActivity,
 	setSubAgentQueued,
@@ -871,6 +880,7 @@ async function executeToolWithReview(
 	onWaiting?: (waiting: boolean) => void,
 	getCheckpointId?: () => string,
 	options: ToolReviewOptions = {},
+	stateRoot: string = projectRoot,
 ): Promise<{ toolResult: { success: boolean; output?: string; error?: string }; change?: ProposedFileChange; applied: boolean }> {
 	const { quiet = false, shouldAbort, requester, onProposedChange } = options;
 	const aborted = (): boolean => shouldAbort?.() === true;
@@ -896,7 +906,7 @@ async function executeToolWithReview(
 		if (decision === 'reject') return { toolResult: { success: false, error: 'Command rejected by user' }, applied: false };
 		if (decision === 'always' && supportsPersistentApproval(toolName)) {
 			allowedCommands.add(approvalKey);
-			try { saveAllowedCommands(projectRoot, allowedCommands); } catch { if (!quiet) printInfo('Command allowed for this session but could not be saved.'); }
+			try { saveAllowedCommands(stateRoot, allowedCommands); } catch { if (!quiet) printInfo('Command allowed for this session but could not be saved.'); }
 		} else if (decision === 'always') {
 			if (!quiet) printInfo(toolName.startsWith('mcp_')
 				? 'MCP tool approval is per call and will not be saved with its arguments.'
@@ -922,7 +932,7 @@ async function executeToolWithReview(
 					printSuccess('Auto-applied: ' + (applyResult.output ?? proposedChange.path));
 					printToolResult(toolName, applyResult, { needsApproval: true, proposedChange });
 				}
-				refreshContextFiles(projectRoot);
+				if (!quiet) refreshContextFiles(projectRoot);
 			} else if (!quiet) printError(applyResult.error ?? 'Failed to auto-apply change');
 			return { toolResult: applyResult, change: proposedChange, applied: applyResult.success };
 		}
@@ -942,7 +952,7 @@ async function executeToolWithReview(
 			stopSpinner(applyResult.success);
 			if (applyResult.success) {
 				if (!quiet) printSuccess(applyResult.output ?? 'Change applied');
-				refreshContextFiles(projectRoot);
+				if (!quiet) refreshContextFiles(projectRoot);
 				return { toolResult: applyResult, change: proposedChange, applied: true };
 			} else {
 				if (!quiet) printError(applyResult.error ?? 'Failed to apply change');
@@ -979,6 +989,8 @@ interface DelegatedAgentSession {
 	permissionMode: PermissionMode;
 	allowedCommands: Set<string>;
 	projectRoot: string;
+	workspaceRoot: string;
+	agitWorktree?: AgitAgentWorktree;
 	toolDefs: ToolDef[];
 	/** FIFO of messages waiting for the next turn boundary (max 10). */
 	queue: string[];
@@ -1034,7 +1046,7 @@ function transcriptToolResult(
 
 function ensureDelegatedCheckpoint(session: DelegatedAgentSession): string {
 	if (session.checkpointId) return session.checkpointId;
-	const checkpoint = createCheckpoint(session.projectRoot, `Sub-agent ${session.agentName}: ${session.task}`.slice(0, 200), 'automatic');
+	const checkpoint = createCheckpoint(session.workspaceRoot, `Sub-agent ${session.agentName}: ${session.task}`.slice(0, 200), 'automatic');
 	session.checkpointId = checkpoint.id;
 	return checkpoint.id;
 }
@@ -1124,7 +1136,7 @@ function cancelDelegatedTurn(session: DelegatedAgentSession, started: number, de
  */
 async function runDelegatedTurn(session: DelegatedAgentSession, verificationText: string): Promise<ToolResult> {
 	const started = Date.now();
-	const { id: subId, client: delegatedClient, messages: delegatedMessages, projectRoot } = session;
+	const { id: subId, client: delegatedClient, messages: delegatedMessages, projectRoot, workspaceRoot } = session;
 	// Approval labels are display-only and sanitized; they never route anything.
 	const requester = approvalRequesterLabel(subId, session.agentName);
 	// Initial runs keep the existing global Escape/Ctrl+C cancellation. A
@@ -1139,8 +1151,11 @@ async function runDelegatedTurn(session: DelegatedAgentSession, verificationText
 	const changedFiles = new Map<string, string>();
 	const ranChecks: RanCheck[] = [];
 	const stopped = (): boolean => session.cancelRequested || session.disposed;
+	let agitFinalized = false;
+	let activityReportWritten = false;
 
 	try {
+		if (session.agitWorktree && session.turnSeq > 1) syncAgitAgentWorktree(session.agitWorktree);
 		for (let iteration = 0; Date.now() - started < DELEGATED_TIME_BUDGET_MS; iteration++) {
 			if (stopped()) return cancelDelegatedTurn(session, started, 'Stopped by the user.');
 			setSubAgentActivity(subId, 'waiting for the model', iteration + 1);
@@ -1205,7 +1220,7 @@ async function runDelegatedTurn(session: DelegatedAgentSession, verificationText
 				const execution = await executeToolWithReview(
 					tc.name,
 					tc.arguments,
-					projectRoot,
+					workspaceRoot,
 					session.input,
 					session.permissionMode,
 					session.allowedCommands,
@@ -1219,6 +1234,7 @@ async function runDelegatedTurn(session: DelegatedAgentSession, verificationText
 						appendDelegatedStatus(session, 'waiting', `approval needed: ${change.path} (${stats})`);
 						setSubAgentActivity(subId, `waiting to apply ${change.path}`);
 					} },
+					projectRoot,
 				);
 				const toolResult = execution.toolResult;
 				if (execution.applied) ranChecks.length = 0;
@@ -1282,7 +1298,7 @@ async function runDelegatedTurn(session: DelegatedAgentSession, verificationText
 		// evidence actually collected during this run (files it wrote, commands
 		// it ran) backs it up — no stub implementations, and a real check command
 		// for any code work the task called for. See runtime/verify.ts, runtime/checks.ts.
-		const verification = await verifyCompletionWithChecks(verificationText, changedFiles, ranChecks, () => runProjectChecks(projectRoot));
+		const verification = await verifyCompletionWithChecks(verificationText, changedFiles, ranChecks, () => runProjectChecks(workspaceRoot));
 		if (!verification.ok) {
 			const detail =
 				`Sub-agent ${session.agentName} reported completion, but its own evidence does not support that claim — rejected:\n` +
@@ -1291,10 +1307,27 @@ async function runDelegatedTurn(session: DelegatedAgentSession, verificationText
 			return failDelegatedTurn(session, started, detail);
 		}
 
+		if (session.agitWorktree) {
+			await writeAgentActivityReport(workspaceRoot, {
+				agentName: session.agentName, agentId: session.id, task: verificationText, turn: session.turnSeq,
+				status: 'completed', startedAt: started, endedAt: Date.now(), entries: agentTranscripts.get(subId).filter((entry) => entry.at >= started),
+			});
+			activityReportWritten = true;
+			const checkpoint = finishAgitAgentWorktree(projectRoot, session.agitWorktree, session.id,
+				'Completed: ' + verificationText.slice(0, 120), {
+					taskState: session.taskState, messages: delegatedMessages,
+					transcript: agentTranscripts.get(subId), activity: getSubAgent(subId), status: 'completed',
+				}, true);
+			agitFinalized = true;
+			if (!checkpoint.merged) {
+				return failDelegatedTurn(session, started, checkpoint.message);
+			}
+			printSuccess('Agit committed ' + (checkpoint.commit?.shortHash ?? '') + ' · merged ' + session.agentName + '.');
+		}
 		finishSubAgent(subId, 'completed', output);
 		appendDelegatedStatus(session, 'completed');
 		logAgentTermoTimeline(`Sub-agent ${session.agentName} completed delegated task: ${verificationText.slice(0, 120)}`, projectRoot);
-		void appendToTimeline(projectRoot, session.agentName, 'Delegated task completed', [`Task: ${verificationText.slice(0, 300)}`], [`Summary: ${output.replace(/\s+/g, ' ').slice(0, 400)}`]);
+		void appendToTimeline(workspaceRoot, session.agentName, 'Delegated task completed', [`Task: ${verificationText.slice(0, 300)}`], [`Summary: ${output.replace(/\s+/g, ' ').slice(0, 400)}`]);
 		const activityPath = agentActivityReportPath(session.agentName, session.id, session.turnSeq);
 		return {
 			id: session.toolCallId,
@@ -1310,7 +1343,7 @@ async function runDelegatedTurn(session: DelegatedAgentSession, verificationText
 		if (!session.disposed) {
 			try {
 				const activity = getSubAgent(subId);
-				await writeAgentActivityReport(projectRoot, {
+				await writeAgentActivityReport(workspaceRoot, {
 					agentName: session.agentName,
 					agentId: session.id,
 					task: verificationText,
@@ -1323,6 +1356,20 @@ async function runDelegatedTurn(session: DelegatedAgentSession, verificationText
 				});
 			} catch (error) {
 				printError(`Could not save the ${session.agentName} activity log: ${error instanceof Error ? error.message : String(error)}`);
+			}
+		}
+		if (session.agitWorktree && !agitFinalized) {
+			try {
+				const activity = getSubAgent(subId);
+				const partial = finishAgitAgentWorktree(projectRoot, session.agitWorktree, session.id,
+					'Partial or interrupted: ' + verificationText.slice(0, 100), {
+						taskState: session.taskState, messages: delegatedMessages,
+						transcript: agentTranscripts.get(subId), activity, status: activity?.status ?? 'failed',
+					}, false);
+				agitFinalized = true;
+				if (partial.commit) printInfo(partial.message + ' Commit: ' + partial.commit.shortHash);
+			} catch (error) {
+				printError('Could not checkpoint partial Agit work: ' + (error instanceof Error ? error.message : String(error)));
 			}
 		}
 		session.running = false;
@@ -1374,6 +1421,15 @@ async function runDelegatedAgent(
 	}
 
 	const subId = spawnSubAgent(toolCall.id, agent.name, task, 0, MAIN_AGENT_ID);
+	let agitWorktree: AgitAgentWorktree | undefined;
+	try {
+		agitWorktree = createAgitAgentWorktree(projectRoot, agent.name, task, subId, {
+			taskState, parentContext, parentConversationExcerpt: parentContext,
+		});
+	} catch (error) {
+		printInfo('Agit could not isolate ' + agent.name + '; using the shared workspace for this delegation: ' + (error instanceof Error ? error.message : String(error)));
+	}
+	const workspaceRoot = agitWorktree?.path ?? projectRoot;
 	const workReportPath = agentWorkReportPath(agent.name, subId, 1);
 	printInfo('Delegating to ' + agent.name + '…');
 	// Each parallel worker gets its own client/controller so cancelling one request
@@ -1412,6 +1468,8 @@ async function runDelegatedAgent(
 		permissionMode,
 		allowedCommands,
 		projectRoot,
+		workspaceRoot,
+		agitWorktree,
 		toolDefs: delegatedToolDefs,
 		queue: [],
 		running: true,
@@ -2607,6 +2665,7 @@ export async function runRepl(projectRoot?: string): Promise<void> {
 	refreshSystemPrompt();
 
 	mainLoop: while (true) {
+		let agitTurnStarted = false;
 		try {
 			let stopBackgroundCommands: () => void = () => undefined;
 				// A message queued while main was running is processed at this loop top.
@@ -3660,6 +3719,16 @@ export async function runRepl(projectRoot?: string): Promise<void> {
 					taskState.status = 'running';
 			}
 
+			const shouldUseToolsForTurn = skillInvocation || customCommandInvocation || shouldUseTools(userInput, activeAgentName, continuing) || activePlan?.status === 'in_progress';
+			if (shouldUseToolsForTurn) {
+				const agitStart = beginAgitTask(projectRoot, taskState.goal || userInput, session.id, continuing);
+				if (agitStart.managed) {
+					agitTurnStarted = true;
+					if (!agitStart.reused) printInfo('Agit branch: ' + agitStart.branch);
+				} else if (agitStart.reason) {
+					printInfo('Agit automation skipped: ' + agitStart.reason);
+				}
+			}
 			const userMsg: ConversationMessage = {
 				id: crypto.randomUUID(),
 				role: 'user',
@@ -3894,6 +3963,20 @@ export async function runRepl(projectRoot?: string): Promise<void> {
 				printInfo('The task was interrupted. Type "continue" to resume from where it stopped.');
 			}
 		} finally {
+			if (agitTurnStarted) {
+				try {
+					persistSession();
+					const commit = commitAgitWorkspace(projectRoot, taskState.goal || 'Agent-Termo task', {
+						sessionId: session.id, taskState, messages: conversation,
+						activeAgentName: activeAgentName || 'main', model: nimClient.getModel(),
+						subAgents: listSubAgents(),
+						status: taskState.status,
+					});
+					if (commit) printSuccess('Agit main-agent commit: ' + commit.shortHash + ' · ' + commit.subject);
+				} catch (error) {
+					printError('Agit could not checkpoint the main-agent turn: ' + (error instanceof Error ? error.message : String(error)));
+				}
+			}
 			// Every way out of a turn (including failure/cancel) returns main to idle
 			// before the REPL awaits input again.
 			setMainAgentState({ status: 'idle', activity: 'ready', usage: nimClient.getUsage() });
