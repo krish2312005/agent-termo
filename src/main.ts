@@ -3694,6 +3694,12 @@ export async function runRepl(projectRoot?: string): Promise<void> {
 
 			// "continue" / "/continue" resumes an interrupted task from the exact
 			// point where it stopped instead of restarting from scratch.
+			const previousTaskState: TaskState = {
+				...taskState,
+				lastActions: [...taskState.lastActions],
+				completedOperations: taskState.completedOperations ? new Set(taskState.completedOperations) : undefined,
+				failedToolCalls: new Set(taskState.failedToolCalls ?? []),
+			};
 			const wantsContinue = isContinueRequest(rawInput);
 			if (wantsContinue && taskState.status === 'idle') {
 				printInfo('Nothing to continue — no task is in progress or interrupted.');
@@ -3725,8 +3731,12 @@ export async function runRepl(projectRoot?: string): Promise<void> {
 				if (agitStart.managed) {
 					agitTurnStarted = true;
 					if (!agitStart.reused) printInfo('Agit branch: ' + agitStart.branch);
+				} else if (agitStart.blocked) {
+					taskState = previousTaskState;
+					printError('Agit could not safely isolate this coding task.', agitStart.reason ?? 'Preserve your current Git changes, then retry.');
+					continue mainLoop;
 				} else if (agitStart.reason) {
-					printInfo('Agit automation skipped: ' + agitStart.reason);
+					printInfo('Agit automation unavailable: ' + agitStart.reason);
 				}
 			}
 			const userMsg: ConversationMessage = {
