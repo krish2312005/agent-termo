@@ -161,12 +161,12 @@ describe("Emerald-accent palette", () => {
       ROLES.brand,
       ROLES.info,
       ROLES.tool,
-      ROLES.markdownHeading2,
+      ROLES.success,
       ROLES.error,
-      ROLES.selection,
       ROLES.mutedCompletion,
+      ROLES.detailText,
     ]);
-    expect(GIT_GRAPH_COLORS).not.toContain(ROLES.success);
+    expect(new Set(GIT_GRAPH_COLORS).size).toBe(GIT_GRAPH_COLORS.length);
   });
 
   it("does not resurrect the Carbon Forge token aliases", () => {
