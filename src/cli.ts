@@ -5,6 +5,7 @@ import "@opentui/solid/preload";
 // =============================================================================
 
 import { Command } from 'commander';
+import { resolve } from 'node:path';
 import { runRepl } from './main.js';
 import { installTerminalTitle } from './ui/terminal-title.js';
 import { getConfig, saveNimApiKey } from './utils/config.js';
