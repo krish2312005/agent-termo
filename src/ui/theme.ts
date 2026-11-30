@@ -60,10 +60,10 @@ export const GIT_GRAPH_COLORS = [
   COLORS.brand,
   COLORS.info,
   COLORS.toolWaiting,
-  COLORS.markdownHeading2,
+  COLORS.userSuccess,
   COLORS.error,
-  COLORS.selection,
   COLORS.mutedCompletion,
+  COLORS.detail,
 ] as const;
 
 export type ColorToken = keyof typeof COLORS;
