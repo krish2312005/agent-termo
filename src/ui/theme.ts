@@ -4,7 +4,7 @@
  *
  * History: Carbon Forge (2026-11-23) replaced this palette and was reverted at
  * the user's request. Neutral surfaces, text, and semantic status colors retain
- * the restored terminal palette; brand, selection, running, and markdown accents
+ * the restored terminal palette; brand, selection, running, markdown, and sub-agent label accents
  * are unified on #00BF63. There is no ThemeProvider, no light
  * mode, and no runtime theme switching: this is a flat token module.
  *
