@@ -38,6 +38,8 @@ Build, debug, refactor, and manage software projects with natural language, spec
   <a href="./docs/ROUTE_MAP.md"><strong>CLI Reference</strong></a>
   ·
   <a href="./docs/architecture.md"><strong>Architecture</strong></a>
+  ·
+  <a href="./docs/AGIT.md"><strong>Agit Version Management</strong></a>
 </p>
 
 </div>
@@ -72,7 +74,7 @@ Agent-Termo is designed around a reviewable workflow: file changes can be previe
 | **Diff Review** | Preview proposed file changes and accept or reject them in Ask mode. |
 | **Permission Modes** | Choose Ask, Files-auto, or Auto behavior for file and command approvals. |
 | **Terminal Execution** | Run shell commands and inspect live command output in the terminal panel. |
-| **Git Integration** | Inspect status and history, commit changes, and push the current branch. |
+| **Git & Agent Version Management** | Create per-task branches, record main-agent and sub-agent commits, and attribute automated commits to the developer plus Agent-Termo. |
 | **Custom Agents** | Define project-specific specialist agents with Markdown files. |
 | **Agent Delegation** | Delegate focused work to specialist agents and review their results. |
 | **TERMO OMNIA** | Run outcome-driven engineering with persistent execution records, tool evidence, lifecycle controls, and an honest proof report. |
@@ -191,6 +193,8 @@ Incorrect: meta/llama-3_1-8b-instruct
 | NIM_MODEL | Model ID to use. | Set in .env; otherwise the built-in default is used. |
 | LOG_LEVEL | Logging verbosity. | info |
 | AGENT_TERMO_PERMISSION_MODE | Initial permission mode. | ask, files, or auto |
+| AGENT_TERMO_COAUTHOR_NAME | Display name in Agit-generated co-author trailers. | Agent-Termo |
+| AGENT_TERMO_COAUTHOR_EMAIL | GitHub-associated email for the Agent-Termo co-author. | agent-termo@users.noreply.github.com (replace with the account's verified no-reply email to link its avatar) |
 | LLM_TIMEOUT | LLM request timeout, in milliseconds. | 120000 |
 | BASH_TIMEOUT | Shell command timeout, in milliseconds. | 300000 |
 
