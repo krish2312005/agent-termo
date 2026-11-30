@@ -152,6 +152,7 @@ describe("Agit Git-native history", () => {
     const result = beginAgitTask(root, "Implement feature", "session-dirty");
 
     expect(result.managed).toBe(false);
+    expect(result.blocked).toBe(true);
     expect(result.reason).toContain("uncommitted changes");
     expect(runGit(root, ["branch", "--show-current"])).toBe("main");
     expect(runGit(root, ["rev-parse", "HEAD"])).toBe(initial);
