@@ -23,7 +23,7 @@
 const SOURCE = {
   background: "#11100F",
   border: "#6D625A",
-  brand: "#D99168",
+  brand: "#00BF63",
   text: "#E6E1DC",
   muted: "#8D857D",
   dim: "#88827C",

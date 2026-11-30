@@ -44,7 +44,7 @@ const CARBON_FORGE_HEXES = [
 const WARM_HEXES = [
   "#11100F",
   "#6D625A",
-  "#D99168",
+  "#00BF63",
   "#E6E1DC",
   "#8D857D",
   "#88827C",
@@ -72,7 +72,7 @@ const WARM_HEXES = [
 const WARM_PALETTE = {
   background: "#11100F",
   border: "#6D625A",
-  brand: "#D99168",
+  brand: "#00BF63",
   text: "#E6E1DC",
   muted: "#8D857D",
   dim: "#88827C",
@@ -102,7 +102,7 @@ const WARM_ROLES = {
   panelSurface: "#11100F",
   border: "#6D625A",
   selection: "#F0B38D",
-  brand: "#D99168",
+  brand: "#00BF63",
   tool: "#79B8D1",
   info: "#8BB7D8",
   approval: "#79B8D1",
@@ -122,7 +122,7 @@ const WARM_ROLES = {
   subagentLabel: "#8D857D",
   composerBorder: "#6D625A",
   permissionAsk: "#6D625A",
-  permissionFiles: "#D99168",
+  permissionFiles: "#00BF63",
   permissionAuto: "#FF5555",
   statusIdle: "#8D857D",
   statusRunning: "#E2A078",
@@ -210,7 +210,7 @@ describe("Warm Terminal semantic roles", () => {
 
   it("keeps selection distinct from brand and uses the warm accent roles", () => {
     expect(ROLES.selection).toBe("#F0B38D");
-    expect(ROLES.brand).toBe("#D99168");
+    expect(ROLES.brand).toBe("#00BF63");
     expect(ROLES.selection).not.toBe(ROLES.brand);
     expect(ROLES.tool).toBe("#79B8D1");
     expect(ROLES.approval).toBe("#79B8D1");
@@ -220,7 +220,7 @@ describe("Warm Terminal semantic roles", () => {
   it("restores the permission-colored composer border contract", () => {
     expect(ROLES.composerBorder).toBe("#6D625A");
     expect(ROLES.permissionAsk).toBe("#6D625A");
-    expect(ROLES.permissionFiles).toBe("#D99168");
+    expect(ROLES.permissionFiles).toBe("#00BF63");
     expect(ROLES.permissionAuto).toBe("#FF5555");
   });
 
