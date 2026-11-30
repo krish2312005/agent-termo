@@ -7,8 +7,8 @@ import { basename, dirname, isAbsolute, resolve } from "node:path";
 
 const STATE_VERSION = 1;
 const MAX_GIT_OUTPUT = 20 * 1024 * 1024;
-const AGIT_AUTHOR = "Agent-Termo";
-const AGIT_EMAIL = "agent-termo@users.noreply.github.com";
+const DEFAULT_COAUTHOR_NAME = "Agent-Termo";
+const DEFAULT_COAUTHOR_EMAIL = "agent-termo@users.noreply.github.com";
 const repositoryLocks = new Map<string, Promise<void>>();
 
 async function withRepositoryLock<T>(root: string, operation: () => T | Promise<T>): Promise<T> {
@@ -190,6 +190,19 @@ function safeCommitMessage(message: string): string {
   return redactedString(message.replace(/[\r\n]+/g, " ").trim()).slice(0, 180) || "Agent-Termo checkpoint";
 }
 
+function agitCoauthorTrailer(): string {
+  const name = (process.env.AGENT_TERMO_COAUTHOR_NAME || DEFAULT_COAUTHOR_NAME).trim();
+  const email = (process.env.AGENT_TERMO_COAUTHOR_EMAIL || DEFAULT_COAUTHOR_EMAIL).trim();
+  if (!name || /[\r\n<>]/.test(name) || !/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(email)) {
+    throw new Error("Invalid Agent-Termo co-author identity. Set AGENT_TERMO_COAUTHOR_NAME and AGENT_TERMO_COAUTHOR_EMAIL to a valid GitHub identity.");
+  }
+  return "Co-authored-by: " + name + " <" + email + ">";
+}
+
+function formatAgitCommitMessage(message: string): string {
+  return safeCommitMessage(message) + "\n\n" + agitCoauthorTrailer();
+}
+
 function currentBranch(root: string): string {
   return git(root, ["branch", "--show-current"]);
 }
@@ -254,18 +267,15 @@ function stagedPaths(root: string): string {
 
 function commitStaged(root: string, message: string): AgitCommit | undefined {
   if (!stagedPaths(root)) return undefined;
-  git(root, [
-    "-c", "user.name=" + AGIT_AUTHOR,
-    "-c", "user.email=" + AGIT_EMAIL,
-    "commit", "--no-gpg-sign", "-m", safeCommitMessage(message),
-  ]);
+  // Preserve the developer's configured Git author; Agent-Termo is added as a co-author.
+  git(root, ["commit", "--no-gpg-sign", "-m", formatAgitCommitMessage(message)]);
   const fields = git(root, ["show", "-s", "--format=%H%x1f%h%x1f%cI%x1f%s%x1f%an%x1f%D", "HEAD"]).split("\x1f");
   return {
     hash: fields[0] ?? currentHead(root),
     shortHash: fields[1] ?? currentHead(root).slice(0, 7),
     timestamp: fields[2] ?? new Date().toISOString(),
     subject: fields[3] ?? message,
-    author: fields[4] ?? AGIT_AUTHOR,
+    author: fields[4] ?? "Unknown author",
     refs: fields[5] ?? "",
   };
 }
@@ -403,7 +413,11 @@ export async function syncAgitAgentWorktree(worktree: AgitAgentWorktree): Promis
     } catch {
       // The parent branch has advanced since this agent's previous turn.
     }
-    git(worktree.path, ["-c", "user.name=" + AGIT_AUTHOR, "-c", "user.email=" + AGIT_EMAIL, "merge", "--no-edit", worktree.parentBranch]);
+    git(worktree.path, [
+      "merge", "-m",
+      formatAgitCommitMessage("Merge parent task updates from " + worktree.parentBranch),
+      worktree.parentBranch,
+    ]);
   });
 }
 
@@ -453,9 +467,9 @@ export async function finishAgitAgentWorktree(
     commitAgitWorkspaceUnlocked(root, "Checkpoint before merging " + worktree.agentName, state);
     try {
       git(root, [
-        "-c", "user.name=" + AGIT_AUTHOR,
-        "-c", "user.email=" + AGIT_EMAIL,
-        "merge", "--no-ff", "--no-edit", worktree.branch,
+        "merge", "--no-ff", "-m",
+        formatAgitCommitMessage("Merge sub-agent " + worktree.agentName + " (" + worktree.branch + ")"),
+        worktree.branch,
       ]);
     } catch (error) {
       try { git(root, ["merge", "--abort"]); } catch { /* There may be no merge in progress. */ }
