@@ -3,14 +3,14 @@
  * for live TUI colors.
  *
  * History: Carbon Forge (2026-11-23) replaced this palette and was reverted at
- * the user's request. The values below are the exact pre-Carbon-Forge hexes
- * from the restored terminal palette, with the brand, selection, running, and
- * markdown accents unified on #00BF63. There is no ThemeProvider, no light
+ * the user's request. Neutral surfaces, text, and semantic status colors retain
+ * the restored terminal palette; brand, selection, running, and markdown accents
+ * are unified on #00BF63. There is no ThemeProvider, no light
  * mode, and no runtime theme switching: this is a flat token module.
  *
  * WCAG 2.x contrast ratios (rounded) against #11100F:
- *   text 14.6   detail 10.7   textAlt 11.6   selection 10.4
- *   userSuccess 10.1   info 8.9   toolWaiting 8.7   running 8.6
+ *   text 14.6   detail 10.7   textAlt 11.6   selection 7.8
+ *   userSuccess 10.1   info 8.9   toolWaiting 8.7   running 7.8
  *   mutedCompletion 7.7   brand 7.8   error 6.8   mutedPicker 5.5
  *   muted 5.2   mutedHeader 5.0   dim 5.0   permissionAuto 6.1 (as text;
  *   always paired with the `auto` label)   border 3.2 (structural; also the
