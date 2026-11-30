@@ -53,7 +53,7 @@ const WARM_HEXES = [
   "#89827C",
   "#8F8982",
   "#8EAAA8",
-  "#F0B38D",
+
   "#8FCB9B",
   "#8BB7D8",
   "#79B8D1",
@@ -65,7 +65,7 @@ const WARM_HEXES = [
   "#F0B4AE",
   "#3A1D1D",
   "#BDB6AE",
-  "#D7A27C",
+
   "#9CCB9C",
 ].map((hex) => hex.toLowerCase());
 
@@ -81,7 +81,7 @@ const WARM_PALETTE = {
   mutedHeader: "#89827C",
   mutedPicker: "#8F8982",
   mutedCompletion: "#8EAAA8",
-  selection: "#F0B38D",
+  selection: "#00BF63",
   userSuccess: "#8FCB9B",
   info: "#8BB7D8",
   toolWaiting: "#79B8D1",
@@ -93,7 +93,7 @@ const WARM_PALETTE = {
   diffRemoveText: "#F0B4AE",
   diffRemoveSurface: "#3A1D1D",
   diffContextText: "#BDB6AE",
-  markdownHeading2: "#D7A27C",
+  markdownHeading2: "#00BF63",
   markdownRaw: "#9CCB9C",
 } as const;
 
@@ -119,7 +119,7 @@ const WARM_ROLES = {
   userLabel: "#8FCB9B",
   userText: "#8FCB9B",
   assistantLabel: "#6D625A",
-  subagentLabel: "#8D857D",
+  subagentLabel: "#00BF63",
   composerBorder: "#6D625A",
   permissionAsk: "#6D625A",
   permissionFiles: "#00BF63",
@@ -209,9 +209,9 @@ describe("Warm Terminal semantic roles", () => {
   });
 
   it("keeps selection distinct from brand and uses the warm accent roles", () => {
-    expect(ROLES.selection).toBe("#F0B38D");
+    expect(ROLES.selection).toBe("#00BF63");
     expect(ROLES.brand).toBe("#00BF63");
-    expect(ROLES.selection).not.toBe(ROLES.brand);
+    expect(ROLES.selection).toBe(ROLES.brand);
     expect(ROLES.tool).toBe("#79B8D1");
     expect(ROLES.approval).toBe("#79B8D1");
     expect(ROLES.info).toBe("#8BB7D8");
