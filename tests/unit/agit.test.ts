@@ -31,6 +31,7 @@ function createRepository(): { root: string; initial: string } {
   runGit(root, ["config", "user.name", "Test Developer"]);
   runGit(root, ["config", "user.email", "test@example.com"]);
   mkdirSync(join(root, "src"));
+  writeFileSync(join(root, ".gitignore"), ".agent-termo/\nnode_modules/\n", "utf8");
   writeFileSync(join(root, "README.md"), "# Fixture\n", "utf8");
   runGit(root, ["add", "."]);
   runGit(root, ["commit", "-m", "Initial project"]);
@@ -164,7 +165,7 @@ describe("Agit Git-native history", () => {
     runGit(root, ["checkout", "--", "README.md"]);
     const result = checkoutAgitVersion(root, initial);
     expect(result.hash).toBe(initial);
-    expect(result.branch).toBe("");
+    expect(result.branch).toBe("(detached HEAD)");
     expect(readFileSync(join(root, "README.md"), "utf8")).toBe("# Fixture\n");
     expect(runGit(root, ["rev-parse", "main"])).toBe(initial);
   });
