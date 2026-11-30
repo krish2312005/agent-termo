@@ -264,8 +264,9 @@ describe("live UI call sites", () => {
       expect(subagent).toContain(`ROLES.${role}`);
     }
     const fallback = readUi("index.ts");
-    expect(fallback).not.toMatch(/from\s+['"]\.\/theme\.js['"]/);
-    expect(fallback).toContain("c.magenta");
+    expect(fallback).toContain('import { ROLES } from "./theme.js"');
+    expect(fallback).toContain("c.hex(ROLES.brand)");
+    expect(fallback).not.toContain("c.magenta");
     expect(fallback).toContain("c.dim");
   });
 
