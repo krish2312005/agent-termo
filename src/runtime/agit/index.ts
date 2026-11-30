@@ -234,7 +234,7 @@ function commitStaged(root: string, message: string): AgitCommit | undefined {
   };
 }
 
-export function beginAgitTask(projectPath: string, prompt: string, sessionId: string): AgitStartResult {
+export function beginAgitTask(projectPath: string, prompt: string, sessionId: string, resumeExisting = false): AgitStartResult {
   let root: string;
   try {
     root = repositoryRoot(projectPath);
@@ -243,7 +243,9 @@ export function beginAgitTask(projectPath: string, prompt: string, sessionId: st
   }
 
   const existing = readActiveTask(root);
-  if (existing?.sessionId === sessionId) return { managed: true, branch: existing.branch, reused: true };
+  if (resumeExisting && existing?.sessionId === sessionId) {
+    return { managed: true, branch: existing.branch, reused: true };
+  }
 
   if (!isClean(root)) {
     return {
@@ -255,7 +257,7 @@ export function beginAgitTask(projectPath: string, prompt: string, sessionId: st
   try {
     const baseBranch = currentBranch(root) || "HEAD";
     const head = currentHead(root);
-    const branch = "agent/" + slug(prompt) + "-" + sessionId.replace(/[^a-z0-9]/gi, "").slice(0, 8).toLowerCase();
+    const branch = "agent/" + slug(prompt) + "-" + randomUUID().replace(/-/g, "").slice(0, 8);
     git(root, ["check-ref-format", "--branch", branch]);
     git(root, ["switch", "--create", branch, head]);
     const task: AgitTask = {
