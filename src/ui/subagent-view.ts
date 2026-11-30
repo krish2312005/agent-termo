@@ -5,6 +5,7 @@
 
 import Chalk from 'chalk';
 import type { SubAgentActivity, SubAgentStatus } from '../runtime/subagents.js';
+import { ROLES } from './theme.js';
 
 const c: typeof Chalk = Chalk as unknown as typeof Chalk;
 
@@ -42,15 +43,15 @@ export function statusLabel(status: SubAgentStatus): string {
 export function statusIcon(status: SubAgentStatus): string {
 	switch (status) {
 		case 'running':
-			return c.yellow('◐');
+			return c.hex(ROLES.statusRunning)('◐');
 		case 'waiting':
 			return c.cyan('◔');
 		case 'completed':
-			return c.green('✓');
+			return c.hex(ROLES.statusCompleted)('✓');
 		case 'cancelled':
-			return c.yellow('!');
+			return c.hex(ROLES.statusStopped)('!');
 		default:
-			return c.red('✗');
+			return c.hex(ROLES.statusFailed)('✗');
 	}
 }
 
@@ -80,7 +81,7 @@ export function renderStrip(list: readonly SubAgentActivity[], opts: StripOption
 	const live = running + waiting;
 	const plural = (n: number): string => `${n} subagent${n === 1 ? '' : 's'}`;
 
-	const dot = live > 0 ? c.yellow('●') : failed > 0 ? c.red('●') : c.green('●');
+	const dot = live > 0 ? c.hex(ROLES.brand)('●') : failed > 0 ? c.red('●') : c.green('●');
 	const headline = live > 0 ? `${plural(live)} running` : `${plural(list.length)} finished`;
 	const detail = [waiting > 0 ? `${waiting} waiting` : '', done > 0 && live > 0 ? `${done} done` : '', failed > 0 ? `${failed} failed` : '']
 		.filter(Boolean)
@@ -100,7 +101,7 @@ export function renderStrip(list: readonly SubAgentActivity[], opts: StripOption
 		{ plain: detail ? ' · ' + detail : '', paint: (s) => c.dim(s), priority: 3 },
 		{
 			plain: current ? ` | ▸ ${current.agent} ${list.length > 1 ? `${sel + 1}/${list.length}` : ''}`.trimEnd() : '',
-			paint: (s) => c.cyan(s),
+			paint: (s) => c.hex(ROLES.selection)(s),
 			priority: 2,
 		},
 		{ plain: ' | ' + hint, paint: (s) => c.dim(s), priority: 1 },
@@ -177,7 +178,7 @@ export function buildInspector(a: SubAgentActivity, width: number, now: number =
 		body.push(c.bold('Tool calls'));
 		for (const tool of a.tools) {
 			const running = tool.endedAt === undefined;
-			const icon = running ? c.yellow('◐') : tool.ok ? c.green('✓') : c.red('✗');
+			const icon = running ? c.hex(ROLES.statusRunning)('◐') : tool.ok ? c.hex(ROLES.statusCompleted)('✓') : c.hex(ROLES.statusFailed)('✗');
 			const time = formatDuration((tool.endedAt ?? now) - tool.startedAt) + (running ? '…' : '');
 			const label = `${tool.name} ${tool.args}`.trim();
 			body.push('  ' + icon + ' ' + clip(label, Math.max(4, room - 4 - time.length - 1)) + ' ' + c.dim(time));
@@ -189,8 +190,8 @@ export function buildInspector(a: SubAgentActivity, width: number, now: number =
 		for (const line of wrap(a.output, room - 2)) body.push('  ' + line);
 	}
 	if (a.error) {
-		body.push(c.red.bold('Error'));
-		for (const line of wrap(a.error, room - 2)) body.push('  ' + c.red(line));
+		body.push(c.hex(ROLES.error).bold('Error'));
+		for (const line of wrap(a.error, room - 2)) body.push('  ' + c.hex(ROLES.error)(line));
 	}
 	if (body.length === 0) body.push(c.dim('  No activity yet.'));
 	return { head, body };
@@ -223,7 +224,7 @@ export function renderPanel(a: SubAgentActivity, opts: PanelOptions): { rows: st
 	const end = body.length - scroll;
 	const visible = body.slice(Math.max(0, end - bodyRows), end);
 
-	const border = c.magenta;
+	const border = c.hex(ROLES.brand);
 	const pad = (styled: string): string => {
 		// styled is already clipped to `inner` visible columns
 		// eslint-disable-next-line no-control-regex

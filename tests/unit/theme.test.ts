@@ -40,11 +40,14 @@ const CARBON_FORGE_HEXES = [
   "#2F2521",
 ].map((hex) => hex.toLowerCase());
 
-/** The 25 Warm Terminal palette hexes; theme.ts is their only allowed source. */
-const WARM_HEXES = [
+/** Copper/orange accent values must not remain in live source files. */
+const COPPER_HEXES = ["#D99168", "#F0B38D", "#D7A27C", "#E2A078"].map((hex) => hex.toLowerCase());
+
+/** Theme palette hexes; theme.ts is their only allowed source. */
+const THEME_HEXES = [
   "#11100F",
   "#6D625A",
-  "#D99168",
+  "#00BF63",
   "#E6E1DC",
   "#8D857D",
   "#88827C",
@@ -53,11 +56,11 @@ const WARM_HEXES = [
   "#89827C",
   "#8F8982",
   "#8EAAA8",
-  "#F0B38D",
+
   "#8FCB9B",
   "#8BB7D8",
   "#79B8D1",
-  "#E2A078",
+
   "#E47D76",
   "#FF5555",
   "#B7E4C7",
@@ -65,14 +68,14 @@ const WARM_HEXES = [
   "#F0B4AE",
   "#3A1D1D",
   "#BDB6AE",
-  "#D7A27C",
+
   "#9CCB9C",
 ].map((hex) => hex.toLowerCase());
 
-const WARM_PALETTE = {
+const EXPECTED_PALETTE = {
   background: "#11100F",
   border: "#6D625A",
-  brand: "#D99168",
+  brand: "#00BF63",
   text: "#E6E1DC",
   muted: "#8D857D",
   dim: "#88827C",
@@ -81,11 +84,11 @@ const WARM_PALETTE = {
   mutedHeader: "#89827C",
   mutedPicker: "#8F8982",
   mutedCompletion: "#8EAAA8",
-  selection: "#F0B38D",
+  selection: "#00BF63",
   userSuccess: "#8FCB9B",
   info: "#8BB7D8",
   toolWaiting: "#79B8D1",
-  running: "#E2A078",
+  running: "#00BF63",
   error: "#E47D76",
   permissionAuto: "#FF5555",
   diffAddText: "#B7E4C7",
@@ -93,16 +96,16 @@ const WARM_PALETTE = {
   diffRemoveText: "#F0B4AE",
   diffRemoveSurface: "#3A1D1D",
   diffContextText: "#BDB6AE",
-  markdownHeading2: "#D7A27C",
+  markdownHeading2: "#00BF63",
   markdownRaw: "#9CCB9C",
 } as const;
 
-const WARM_ROLES = {
+const EXPECTED_ROLES = {
   pageBackground: "#11100F",
   panelSurface: "#11100F",
   border: "#6D625A",
-  selection: "#F0B38D",
-  brand: "#D99168",
+  selection: "#00BF63",
+  brand: "#00BF63",
   tool: "#79B8D1",
   info: "#8BB7D8",
   approval: "#79B8D1",
@@ -119,13 +122,13 @@ const WARM_ROLES = {
   userLabel: "#8FCB9B",
   userText: "#8FCB9B",
   assistantLabel: "#6D625A",
-  subagentLabel: "#8D857D",
+  subagentLabel: "#00BF63",
   composerBorder: "#6D625A",
   permissionAsk: "#6D625A",
-  permissionFiles: "#D99168",
+  permissionFiles: "#00BF63",
   permissionAuto: "#FF5555",
   statusIdle: "#8D857D",
-  statusRunning: "#E2A078",
+  statusRunning: "#00BF63",
   statusWaiting: "#79B8D1",
   statusCompleted: "#8FCB9B",
   statusFailed: "#E47D76",
@@ -136,11 +139,11 @@ const WARM_ROLES = {
   diffRemoveSurface: "#3A1D1D",
   diffContextText: "#BDB6AE",
   markdownText: "#E6E1DC",
-  markdownHeading1: "#E2A078",
-  markdownHeading2: "#D7A27C",
+  markdownHeading1: "#00BF63",
+  markdownHeading2: "#00BF63",
   markdownLink: "#79B8D1",
   markdownRaw: "#9CCB9C",
-  markdownList: "#D7A27C",
+  markdownList: "#00BF63",
   pickerText: "#D0C9C2",
   pickerMuted: "#8F8982",
   completionText: "#8EAAA8",
@@ -151,22 +154,22 @@ const WARM_ROLES = {
 
 const LIVE_UI_FILES = ["tui.tsx", "index.ts", "subagent-view.ts"];
 
-describe("Warm Terminal palette", () => {
-  it("exports exactly the 25 warm palette tokens", () => {
-    expect(COLORS).toEqual(WARM_PALETTE);
+describe("Emerald-accent palette", () => {
+  it("exports exactly the 25 theme palette tokens", () => {
+    expect(COLORS).toEqual(EXPECTED_PALETTE);
   });
 
-  it("keeps Git graph lanes inside Warm Terminal accents without using green success as a lane color", () => {
+  it("keeps Git graph lane colors visually distinct", () => {
     expect(GIT_GRAPH_COLORS).toEqual([
       ROLES.brand,
       ROLES.info,
       ROLES.tool,
-      ROLES.markdownHeading2,
+      ROLES.success,
       ROLES.error,
-      ROLES.selection,
       ROLES.mutedCompletion,
+      ROLES.detailText,
     ]);
-    expect(GIT_GRAPH_COLORS).not.toContain(ROLES.success);
+    expect(new Set(GIT_GRAPH_COLORS).size).toBe(GIT_GRAPH_COLORS.length);
   });
 
   it("does not resurrect the Carbon Forge token aliases", () => {
@@ -177,13 +180,22 @@ describe("Warm Terminal palette", () => {
 
   it("is the only source of warm palette hexes under src", () => {
     const theme = readLower(themeFile);
-    for (const hex of WARM_HEXES) {
+    for (const hex of THEME_HEXES) {
       expect(theme, `theme.ts missing ${hex}`).toContain(hex);
     }
     for (const file of sourceFiles.filter((path) => path !== themeFile)) {
       const content = readLower(file);
-      for (const hex of WARM_HEXES) {
+      for (const hex of THEME_HEXES) {
         expect(content, `${file} contains ${hex}`).not.toContain(hex);
+      }
+    }
+  });
+
+  it("removes all former copper accents from live source files", () => {
+    for (const file of sourceFiles) {
+      const content = readLower(file);
+      for (const hex of COPPER_HEXES) {
+        expect(content, `${file} contains former copper accent ${hex}`).not.toContain(hex);
       }
     }
   });
@@ -203,15 +215,15 @@ describe("Warm Terminal palette", () => {
   });
 });
 
-describe("Warm Terminal semantic roles", () => {
+describe("Emerald-accent semantic roles", () => {
   it("maps every role to the exact restored palette value", () => {
-    expect(ROLES).toEqual(WARM_ROLES);
+    expect(ROLES).toEqual(EXPECTED_ROLES);
   });
 
-  it("keeps selection distinct from brand and uses the warm accent roles", () => {
-    expect(ROLES.selection).toBe("#F0B38D");
-    expect(ROLES.brand).toBe("#D99168");
-    expect(ROLES.selection).not.toBe(ROLES.brand);
+  it("uses the emerald brand accent for selection and warm semantic roles", () => {
+    expect(ROLES.selection).toBe("#00BF63");
+    expect(ROLES.brand).toBe("#00BF63");
+    expect(ROLES.selection).toBe(ROLES.brand);
     expect(ROLES.tool).toBe("#79B8D1");
     expect(ROLES.approval).toBe("#79B8D1");
     expect(ROLES.info).toBe("#8BB7D8");
@@ -220,7 +232,7 @@ describe("Warm Terminal semantic roles", () => {
   it("restores the permission-colored composer border contract", () => {
     expect(ROLES.composerBorder).toBe("#6D625A");
     expect(ROLES.permissionAsk).toBe("#6D625A");
-    expect(ROLES.permissionFiles).toBe("#D99168");
+    expect(ROLES.permissionFiles).toBe("#00BF63");
     expect(ROLES.permissionAuto).toBe("#FF5555");
   });
 
@@ -245,19 +257,17 @@ describe("live UI call sites", () => {
     }
   });
 
-  it("restore the named Chalk fallback colors and do not import the theme", () => {
-    const namedColors: Record<string, string[]> = {
-      "index.ts": ["c.cyan", "c.magenta", "c.dim"],
-      "subagent-view.ts": ["c.yellow", "c.cyan", "c.green", "c.red", "c.dim", "c.magenta"],
-    };
-    for (const [file, calls] of Object.entries(namedColors)) {
-      const content = readUi(file);
-      expect(content, file).not.toMatch(/from\s+['"]\.\/theme\.js['"]/);
-      expect(content, file).not.toMatch(/\b(?:c|Chalk)\.hex\(/);
-      for (const call of calls) {
-        expect(content, `${file} missing ${call}`).toContain(call);
-      }
+  it("uses the theme's emerald roles in the sub-agent monitor", () => {
+    const subagent = readUi("subagent-view.ts");
+    expect(subagent).toContain("import { ROLES } from './theme.js'");
+    for (const role of ["brand", "selection", "statusRunning", "statusCompleted", "statusFailed"]) {
+      expect(subagent).toContain(`ROLES.${role}`);
     }
+    const fallback = readUi("index.ts");
+    expect(fallback).toContain('import { ROLES } from "./theme.js"');
+    expect(fallback).toContain("c.hex(ROLES.brand)");
+    expect(fallback).not.toContain("c.magenta");
+    expect(fallback).toContain("c.dim");
   });
 
   it("restore the permission-colored composer border", () => {

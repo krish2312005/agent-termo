@@ -19,7 +19,7 @@ describe("restored permission-colored composer border", () => {
   });
 
   it("maps files to the warm brand color", () => {
-    expect(permissionBarColor("files")).toBe("#D99168");
+    expect(permissionBarColor("files")).toBe("#00BF63");
   });
 
   it("restores the old bright red for accept-all auto", () => {
