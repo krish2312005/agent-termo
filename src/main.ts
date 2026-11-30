@@ -965,7 +965,7 @@ async function executeToolWithReview(
 	}
 
 	if (!quiet) printToolResult(toolName, toolResult);
-	if (toolResult.success && (toolName === 'file:write' || toolName === 'file:edit' || toolName === 'file:delete' || toolName === 'docs:write')) {
+	if (!quiet && toolResult.success && (toolName === 'file:write' || toolName === 'file:edit' || toolName === 'file:delete' || toolName === 'docs:write')) {
 		refreshContextFiles(projectRoot);
 	}
 	return { toolResult, applied: false };
@@ -1316,7 +1316,7 @@ async function runDelegatedTurn(session: DelegatedAgentSession, verificationText
 			const checkpoint = await finishAgitAgentWorktree(projectRoot, session.agitWorktree, session.id,
 				'Completed: ' + verificationText.slice(0, 120), {
 					taskState: session.taskState, messages: delegatedMessages,
-					transcript: agentTranscripts.get(subId), activity: getSubAgent(subId), status: 'completed',
+					transcript: agentTranscripts.get(subId), activity: { ...getSubAgent(subId), status: 'completed' }, status: 'completed',
 				}, true);
 			agitFinalized = true;
 			if (!checkpoint.merged) {
@@ -1361,7 +1361,7 @@ async function runDelegatedTurn(session: DelegatedAgentSession, verificationText
 		if (session.agitWorktree && !agitFinalized) {
 			try {
 				const activity = getSubAgent(subId);
-				const partial = finishAgitAgentWorktree(projectRoot, session.agitWorktree, session.id,
+				const partial = await finishAgitAgentWorktree(projectRoot, session.agitWorktree, session.id,
 					'Partial or interrupted: ' + verificationText.slice(0, 100), {
 						taskState: session.taskState, messages: delegatedMessages,
 						transcript: agentTranscripts.get(subId), activity, status: activity?.status ?? 'failed',
