@@ -245,19 +245,16 @@ describe("live UI call sites", () => {
     }
   });
 
-  it("restore the named Chalk fallback colors and do not import the theme", () => {
-    const namedColors: Record<string, string[]> = {
-      "index.ts": ["c.cyan", "c.magenta", "c.dim"],
-      "subagent-view.ts": ["c.yellow", "c.cyan", "c.green", "c.red", "c.dim", "c.magenta"],
-    };
-    for (const [file, calls] of Object.entries(namedColors)) {
-      const content = readUi(file);
-      expect(content, file).not.toMatch(/from\s+['"]\.\/theme\.js['"]/);
-      expect(content, file).not.toMatch(/\b(?:c|Chalk)\.hex\(/);
-      for (const call of calls) {
-        expect(content, `${file} missing ${call}`).toContain(call);
-      }
+  it("uses the theme's emerald roles in the sub-agent monitor", () => {
+    const subagent = readUi("subagent-view.ts");
+    expect(subagent).toContain('import { ROLES } from "./theme.js"');
+    for (const role of ["brand", "selection", "statusRunning", "statusCompleted", "statusFailed"]) {
+      expect(subagent).toContain(`ROLES.${role}`);
     }
+    const fallback = readUi("index.ts");
+    expect(fallback).not.toMatch(/from\s+['"]\.\/theme\.js['"]/);
+    expect(fallback).toContain("c.magenta");
+    expect(fallback).toContain("c.dim");
   });
 
   it("restore the permission-colored composer border", () => {
