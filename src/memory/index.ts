@@ -7,7 +7,7 @@
 // =============================================================================
 
 import { appendFileSync as appendFile, existsSync, mkdirSync, readFileSync as readFile } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import {
   ensureProjectDocs,
   runtimeTimelinePath,
@@ -73,15 +73,17 @@ export function loadSessionLogContext(projectRoot: string, maxChars = 8_000): st
   return loadSessionLog(projectRoot).slice(-maxChars);
 }
 
-export async function appendToMemory(projectRoot: string, entry: string): Promise<void> {
-  let path: string;
+export async function appendToMemory(projectRoot: string, entry: string): Promise<string> {
+  const expectedPath = resolve(projectRoot, 'docs', 'MEMORY.md');
   try {
-    path = ensureProjectDocs(projectRoot).memoryPath;
-  } catch {
-    return;
+    const { memoryPath } = ensureProjectDocs(projectRoot);
+    const date = new Date().toISOString().split('T')[0];
+    appendFile(memoryPath, '\n\n## ' + date + '\n\n' + entry, 'utf-8');
+    return memoryPath;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error('Could not save project memory to ' + expectedPath + ': ' + detail);
   }
-  const date = new Date().toISOString().split('T')[0];
-  appendSafe(path, '\n\n## ' + date + '\n\n' + entry);
 }
 
 // ── Shared project timeline (docs/TIMELINE.md) ──────────────────────────────
