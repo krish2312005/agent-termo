@@ -3876,7 +3876,7 @@ export async function runRepl(projectRoot?: string): Promise<void> {
 						// Ordinary chat responses do not need to execute tools.
 						const cleanText = (fullText ?? '').trim().replace(/^null$/, '').trim();
 						if (cleanText) {
-							conversation.push({ id: crypto.randomUUID(), role: 'assistant', content: cleanText, reasoningContent: fallback.reasoningContent, timestamp: new Date() });
+							conversation.push({ id: crypto.randomUUID(), role: 'assistant', content: cleanText, reasoningContent: result.reasoningContent, timestamp: new Date() });
 							rememberChat(projectRoot, 'Assistant', cleanText);
 							persistSession();
 							if (!streamed.printed) printAssistantMessage(cleanText);
