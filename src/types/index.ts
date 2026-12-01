@@ -18,6 +18,8 @@ export interface ConversationMessage extends Message {
 	agent?: string; // which agent produced this (for display badge)
 	/** Native tool calls attached to an assistant message. Required before tool results. */
 	toolCalls?: ToolCall[];
+	/** Provider reasoning payload required when replaying thinking-mode assistant turns. */
+	reasoningContent?: string;
 }
 
 export interface ToolCall {

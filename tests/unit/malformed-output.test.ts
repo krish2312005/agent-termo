@@ -81,6 +81,117 @@ describe('isDegenerateModelOutput', () => {
 	});
 });
 
+describe('DeepSeek reasoning-content round trip', () => {
+	it('captures streamed reasoning and sends it back with the assistant tool-call message', async () => {
+		const requests: Array<Record<string, unknown>> = [];
+		let requestIndex = 0;
+		const client = offlineClient({
+			chat: {
+				completions: {
+					create: async (request: Record<string, unknown>) => {
+						requests.push(request);
+						const current = requestIndex++;
+						return (async function* () {
+							if (current === 0) {
+								yield { choices: [{ delta: { reasoning_content: 'I should inspect the source first.' } }] };
+								yield {
+									choices: [{
+										delta: {
+										tool_calls: [{
+											index: 0,
+											id: 'call_0',
+											function: { name: 'file_read', arguments: '{"path":"src/main.ts"}' },
+										}],
+									},
+								}],
+							};
+							} else {
+								yield { choices: [{ delta: { content: 'Done.' } }] };
+							}
+						})();
+					},
+				},
+			},
+		});
+
+		const tools = client.buildToolDefs([{
+			name: 'file:read',
+			description: 'Read a project file.',
+			parameters: {
+				type: 'object',
+				properties: { path: { type: 'string', description: 'Relative file path.' } },
+				required: ['path'],
+			},
+		}]);
+		let first: { content: string; toolCalls: Array<{ id: string; name: string; arguments: Record<string, unknown> }>; reasoningContent?: string } | undefined;
+		for await (const result of client.streamComplete(messages, tools)) first = result;
+		const sentTools = requests[0]?.tools as Array<{ type: string; function: { name: string } }>;
+		expect(sentTools).toHaveLength(1);
+		expect(sentTools[0]).toMatchObject({ type: 'function', function: { name: 'file_read' } });
+		expect(first?.reasoningContent).toBe('I should inspect the source first.');
+		expect(first?.toolCalls[0]).toMatchObject({ id: 'call_0', name: 'file:read' });
+
+		const resumedMessages: ConversationMessage[] = [
+			...messages,
+			{
+				id: 'assistant-1',
+				role: 'assistant',
+				content: first?.content ?? '',
+				toolCalls: first?.toolCalls ?? [],
+				reasoningContent: first?.reasoningContent,
+				timestamp: new Date(),
+			},
+			{ id: 'call_0', role: 'tool', content: 'source read', timestamp: new Date() },
+		];
+		for await (const _ of client.streamComplete(resumedMessages, tools)) { /* consume the follow-up */ }
+		const secondRequestMessages = requests[1]?.messages as Array<Record<string, unknown>>;
+		const assistant = secondRequestMessages.find((message) => message.role === 'assistant');
+		expect(assistant?.reasoning_content).toBe('I should inspect the source first.');
+		expect(assistant?.tool_calls).toBeDefined();
+	});
+
+	it('preserves reasoning_content in non-streamed assistant tool-call requests', async () => {
+		const requests: Array<Record<string, unknown>> = [];
+		let requestIndex = 0;
+		const client = offlineClient({
+			chat: {
+				completions: {
+					create: async (request: Record<string, unknown>) => {
+						requests.push(request);
+						if (requestIndex++ === 0) {
+							return {
+								choices: [{
+									message: {
+										content: '',
+										reasoning_content: 'Inspect the repository before editing.',
+										tool_calls: [{
+											id: 'call_1',
+											type: 'function',
+											function: { name: 'file_read', arguments: '{"path":"package.json"}' },
+										}],
+									},
+								}],
+							};
+						}
+						return { choices: [{ message: { content: 'Finished.' } }] };
+					},
+				},
+			},
+		});
+		const first = await client.complete(messages);
+		expect(first.reasoningContent).toBe('Inspect the repository before editing.');
+		const resumed: ConversationMessage[] = [
+			...messages,
+			{ id: 'assistant-2', role: 'assistant', content: '', toolCalls: first.toolCalls, reasoningContent: first.reasoningContent, timestamp: new Date() },
+			{ id: 'call_1', role: 'tool', content: 'package metadata', timestamp: new Date() },
+		];
+		await client.complete(resumed);
+		const secondRequestMessages = requests[1]?.messages as Array<Record<string, unknown>>;
+		expect(secondRequestMessages.find((message) => message.role === 'assistant')?.reasoning_content)
+			.toBe('Inspect the repository before editing.');
+	});
+});
+
 describe('streaming guard', () => {
 	it('aborts a live stream and throws instead of yielding degenerate content', async () => {
 		const runaway = userSampleRunaway(6);

@@ -1159,7 +1159,7 @@ async function runDelegatedTurn(session: DelegatedAgentSession, verificationText
 		for (let iteration = 0; Date.now() - started < DELEGATED_TIME_BUDGET_MS; iteration++) {
 			if (stopped()) return cancelDelegatedTurn(session, started, 'Stopped by the user.');
 			setSubAgentActivity(subId, 'waiting for the model', iteration + 1);
-			let result: { content: string; toolCalls: ToolCall[] };
+			let result: { content: string; toolCalls: ToolCall[]; reasoningContent?: string };
 			const messageId = crypto.randomUUID();
 			appendDelegatedTranscript(session, (agentId) => ({ type: 'assistant.start', agentId, messageId, at: Date.now() }));
 			try {
@@ -1189,6 +1189,7 @@ async function runDelegatedTurn(session: DelegatedAgentSession, verificationText
 				result = {
 					content: fallback.content,
 					toolCalls: fallback.toolCalls.length > 0 ? fallback.toolCalls : parseToolCallsFromText(fallback.content),
+					reasoningContent: fallback.reasoningContent,
 				};
 			}
 
@@ -1209,6 +1210,7 @@ async function runDelegatedTurn(session: DelegatedAgentSession, verificationText
 				role: 'assistant',
 				content: result.content || '',
 				toolCalls: namespacedCalls,
+				reasoningContent: result.reasoningContent,
 				timestamp: new Date(),
 			});
 
@@ -1539,6 +1541,8 @@ export async function runToolLoop(
 	sessionId = '',
 	events: AgentEventHub = new AgentEventHub(),
 	omniaExecutionContext?: { changedFiles: Map<string, string>; ranChecks: RanCheck[] },
+	initialReasoningContent?: string,
+	initialAssistantContent?: string,
 ): Promise<string> {
 	const turnId = crypto.randomUUID();
 	observeAgentEvents(events);
@@ -1553,7 +1557,8 @@ export async function runToolLoop(
 		return '';
 	};
 	let toolCalls = initialToolCalls;
-	let finalText = '';
+	let finalText = initialAssistantContent ?? '';
+	let nextReasoningContent = initialReasoningContent;
 	const runStartedAt = Date.now();
 	// Failure suppression is scoped to this execution run, not the whole task.
 	// A later "continue" may follow a user/environment change and must be able
@@ -1590,6 +1595,7 @@ export async function runToolLoop(
 				role: 'assistant',
 				content: finalText || '',
 				toolCalls,
+				reasoningContent: nextReasoningContent,
 				timestamp: new Date(),
 			});
 			for (const toolCall of toolCalls) {
@@ -1615,8 +1621,10 @@ export async function runToolLoop(
 			role: 'assistant',
 			content: finalText || '',
 			toolCalls,
+			reasoningContent: nextReasoningContent,
 			timestamp: new Date(),
 		});
+		nextReasoningContent = undefined;
 
 			onConversationChanged();
 			// Execute all delegation calls in parallel. Ordinary tools stay sequential
@@ -1668,7 +1676,18 @@ export async function runToolLoop(
 					events.publish({ type: 'tool.completed', sessionId, turnId, toolCallId: tc.id, name: tc.name, success: false, at: Date.now() });
 					return { toolResult, applied: false };
 				}
-				const toolResult = await runDelegatedAgent(projectRoot, tc, nimClient, input, permissionMode, allowedCommands, taskState, getCheckpointId, parentContextExcerpt(conversation));
+				let toolResult: ToolResult;
+				try {
+					toolResult = await runDelegatedAgent(projectRoot, tc, nimClient, input, permissionMode, allowedCommands, taskState, getCheckpointId, parentContextExcerpt(conversation));
+				} catch (error) {
+					toolResult = {
+						id: tc.id,
+						name: tc.name,
+						success: false,
+						error: error instanceof Error ? error.message : String(error),
+						durationMs: 0,
+					};
+				}
 				events.publish({ type: 'tool.completed', sessionId, turnId, toolCallId: tc.id, name: tc.name, success: toolResult.success, at: Date.now() });
 				return { toolResult, applied: false };
 			})));
@@ -1712,11 +1731,22 @@ export async function runToolLoop(
 					}
 					execution = { toolResult: result, applied: false };
 				} else {
-					execution = tc.name === 'agent:delegate'
-						? { toolResult: await runDelegatedAgent(projectRoot, tc, nimClient, input, permissionMode, allowedCommands, taskState, getCheckpointId, parentContextExcerpt(conversation)), applied: false }
-						: await executeToolWithReview(tc.name, tc.arguments, projectRoot, input, permissionMode, allowedCommands, (waiting) => {
-							setMainAgentState({ status: waiting ? 'waiting' : 'running', activity: waiting ? 'waiting for your approval' : 'working' });
-						}, getCheckpointId, { requester: MAIN_AGENT_ID, shouldAbort: () => mainStopRequested });
+					try {
+						execution = tc.name === 'agent:delegate'
+							? { toolResult: await runDelegatedAgent(projectRoot, tc, nimClient, input, permissionMode, allowedCommands, taskState, getCheckpointId, parentContextExcerpt(conversation)), applied: false }
+							: await executeToolWithReview(tc.name, tc.arguments, projectRoot, input, permissionMode, allowedCommands, (waiting) => {
+								setMainAgentState({ status: waiting ? 'waiting' : 'running', activity: waiting ? 'waiting for your approval' : 'working' });
+							}, getCheckpointId, { requester: MAIN_AGENT_ID, shouldAbort: () => mainStopRequested });
+					} catch (error) {
+						execution = {
+							toolResult: {
+								name: tc.name,
+							success: false,
+							error: error instanceof Error ? error.message : String(error),
+							},
+							applied: false,
+						};
+					}
 				}
 				events.publish({ type: 'tool.completed', sessionId, turnId, toolCallId: tc.id, name: tc.name, success: execution.toolResult.success, at: Date.now() });
 				executions.push(execution);
@@ -1804,7 +1834,7 @@ export async function runToolLoop(
 			// Send conversation (including tool results) back to the LLM
 			// The LLM will either produce text or more tool calls
 			startSpinner('Working');
-		let result: { content: string; toolCalls: ToolCall[] };
+		let result: { content: string; toolCalls: ToolCall[]; reasoningContent?: string };
 			try {
 				const tools = nimClient.buildToolDefs([...(agentToolDefinitions ?? [...TOOL_DEFINITIONS, ...getMcpToolDefinitions()]), ...(taskPlan?.status === 'in_progress' ? [PLAN_PROGRESS_TOOL] : [])]);
 				const streamed = new MarkdownPrinter();
@@ -1851,6 +1881,7 @@ export async function runToolLoop(
 				result = {
 					content: fallback.content,
 					toolCalls: fallback.toolCalls.length > 0 ? fallback.toolCalls : parseToolCallsFromText(fallback.content),
+					reasoningContent: fallback.reasoningContent,
 				};
 				} catch (err2) {
 					stopSpinner();
@@ -1869,6 +1900,7 @@ export async function runToolLoop(
 
 		finalText = result.content;
 		toolCalls = dedup(result.toolCalls);
+		nextReasoningContent = result.reasoningContent;
 
 		// If the LLM produced text alongside tool calls, save it
 		if (finalText && finalText.trim() && finalText.trim() !== 'null') {
@@ -1877,6 +1909,7 @@ export async function runToolLoop(
 						id: crypto.randomUUID(),
 						role: 'assistant',
 						content: finalText.trim(),
+						reasoningContent: result.reasoningContent,
 						timestamp: new Date(),
 					});
 					onConversationChanged();
@@ -1961,19 +1994,14 @@ export async function runToolLoop(
 						content: "OMNIA repair pass " + attempt.repairAttempts + ": address only these requirements and their evidence. Preserve all existing project conventions.\n\nRepair brief:\n" + JSON.stringify(repairPayload),
 						timestamp: new Date(),
 					});
-					conversation.push({
-						id: crypto.randomUUID(),
-						role: "assistant",
-						content: repairResponse.content,
-						toolCalls: repairResponse.toolCalls,
-						timestamp: new Date(),
-					});
 					onConversationChanged();
 					await runToolLoop(
 						conversation, projectRoot, repairResponse.toolCalls, input, nimClient,
 						permissionMode, allowedCommands, taskState, getCheckpointId, onConversationChanged,
 						taskPlan, agentToolDefinitions, onMessagesCompacted, sessionId, events,
 						{ changedFiles, ranChecks },
+						repairResponse.reasoningContent,
+						repairResponse.content,
 					);
 				} else {
 					transitionOmniaRun(projectRoot, verificationRun.id, "completed_with_warnings", {
@@ -3804,7 +3832,7 @@ export async function runRepl(projectRoot?: string): Promise<void> {
 					if (toolCalls.length === 0 && tools && shouldRequireInitialToolCall(userInput)) {
 						const cleanText = (fullText ?? '').trim().replace(/^null$/, '').trim();
 						if (cleanText) {
-							conversation.push({ id: crypto.randomUUID(), role: 'assistant', content: cleanText, timestamp: new Date() });
+							conversation.push({ id: crypto.randomUUID(), role: 'assistant', content: cleanText, reasoningContent: result.reasoningContent, timestamp: new Date() });
 							rememberChat(projectRoot, 'Assistant', cleanText);
 							if (!streamed.printed) printAssistantMessage(cleanText);
 						}
@@ -3825,11 +3853,11 @@ export async function runRepl(projectRoot?: string): Promise<void> {
 							if (recoveredCalls.length > 0) {
 								const narration = (fallback.content ?? '').trim();
 								if (narration && !fallbackStream.printed) printAssistantMessage(narration);
-								await runToolLoop(conversation, projectRoot, recoveredCalls, input, nimClient, permissionMode, allowedCommands, taskState, ensureTaskCheckpoint, persistSession, activePlan, activeAgentToolDefinitions, (messages) => appendSessionArchive(projectRoot, session.id, messages), session.id);
+								await runToolLoop(conversation, projectRoot, recoveredCalls, input, nimClient, permissionMode, allowedCommands, taskState, ensureTaskCheckpoint, persistSession, activePlan, activeAgentToolDefinitions, (messages) => appendSessionArchive(projectRoot, session.id, messages), session.id, undefined, undefined, fallback.reasoningContent, fallback.content);
 							} else {
 								const recoveryText = (fallback.content ?? '').trim();
 								if (recoveryText) {
-									conversation.push({ id: crypto.randomUUID(), role: 'assistant', content: recoveryText, timestamp: new Date() });
+									conversation.push({ id: crypto.randomUUID(), role: 'assistant', content: recoveryText, reasoningContent: fallback.reasoningContent, timestamp: new Date() });
 									rememberChat(projectRoot, 'Assistant', recoveryText);
 									if (!fallbackStream.printed) printAssistantMessage(recoveryText);
 								}
@@ -3848,7 +3876,7 @@ export async function runRepl(projectRoot?: string): Promise<void> {
 						// Ordinary chat responses do not need to execute tools.
 						const cleanText = (fullText ?? '').trim().replace(/^null$/, '').trim();
 						if (cleanText) {
-							conversation.push({ id: crypto.randomUUID(), role: 'assistant', content: cleanText, timestamp: new Date() });
+							conversation.push({ id: crypto.randomUUID(), role: 'assistant', content: cleanText, reasoningContent: result.reasoningContent, timestamp: new Date() });
 							rememberChat(projectRoot, 'Assistant', cleanText);
 							persistSession();
 							if (!streamed.printed) printAssistantMessage(cleanText);
@@ -3866,7 +3894,7 @@ export async function runRepl(projectRoot?: string): Promise<void> {
 						if (narration && !streamed.printed) printAssistantMessage(narration);
 
 						// Run the tool-call loop: execute tools, feed results back, repeat
-						await runToolLoop(conversation, projectRoot, toolCalls, input, nimClient, permissionMode, allowedCommands, taskState, ensureTaskCheckpoint, persistSession, activePlan, activeAgentToolDefinitions, (messages) => appendSessionArchive(projectRoot, session.id, messages), session.id);
+						await runToolLoop(conversation, projectRoot, toolCalls, input, nimClient, permissionMode, allowedCommands, taskState, ensureTaskCheckpoint, persistSession, activePlan, activeAgentToolDefinitions, (messages) => appendSessionArchive(projectRoot, session.id, messages), session.id, undefined, undefined, result.reasoningContent, result.content);
 					}
 					} catch (err) {
 						stopSpinner();
@@ -3914,7 +3942,7 @@ export async function runRepl(projectRoot?: string): Promise<void> {
 						if (toolCalls.length > 0) {
 							const narration = (fallback.content ?? '').trim().replace(/^null$/, '').trim();
 							if (narration && !fallbackStream.printed && !narration.includes('"tool_calls"')) printAssistantMessage(narration);
-							await runToolLoop(conversation, projectRoot, toolCalls, input, nimClient, permissionMode, allowedCommands, taskState, ensureTaskCheckpoint, persistSession, activePlan, activeAgentToolDefinitions, (messages) => appendSessionArchive(projectRoot, session.id, messages), session.id);
+							await runToolLoop(conversation, projectRoot, toolCalls, input, nimClient, permissionMode, allowedCommands, taskState, ensureTaskCheckpoint, persistSession, activePlan, activeAgentToolDefinitions, (messages) => appendSessionArchive(projectRoot, session.id, messages), session.id, undefined, undefined, fallback.reasoningContent, fallback.content);
 						} else {
 							const cleanText = (fallback.content ?? '').trim().replace(/^null$/, '').trim();
 							if (cleanText) {
