@@ -799,7 +799,7 @@ export class NimClient {
 								function: { name: toWireToolName(call.name), arguments: JSON.stringify(call.arguments) },
 							})),
 						};
-						if (message.reasoningContent) Object.assign(serialized, { reasoning_content: message.reasoningContent });
+						if (typeof message.reasoningContent === 'string') Object.assign(serialized, { reasoning_content: message.reasoningContent });
 						return serialized;
 					}
 					const serialized = { role: message.role as 'system' | 'user' | 'assistant', content: this.messageContent(message) };
@@ -819,6 +819,7 @@ export class NimClient {
 
 			const rawChunks: string[] = [];
 			const reasoningChunks: string[] = [];
+			let hasReasoningContent = false;
 			const textFilter = new ToolCallTextFilter();
 			const toolCalls = new ToolCallStreamAccumulator();
 			const toolCallSnapshots = new Map<number, { name: string; arguments: string }>();
@@ -867,9 +868,10 @@ export class NimClient {
 				}
 				const delta = chunk.choices[0]?.delta;
 				if (!delta) continue;
-				const reasoningDelta = (delta as unknown as { reasoning_content?: string }).reasoning_content ?? '';
-				if (reasoningDelta) {
-					reasoningChunks.push(reasoningDelta);
+				const reasoningDelta = (delta as unknown as { reasoning_content?: string }).reasoning_content;
+				if (typeof reasoningDelta === 'string') {
+					hasReasoningContent = true;
+					if (reasoningDelta) reasoningChunks.push(reasoningDelta);
 					outputCharacters += reasoningDelta.length;
 					this.updateRequestOutputUsage(Math.ceil(outputCharacters / 4));
 				}
@@ -916,7 +918,7 @@ export class NimClient {
 			if (parsedToolCalls.length === 0) parsedToolCalls.push(...parseToolCallsFromText(content));
 			const visibleContent = removeToolCallMarkup(stripToolCallJson(content));
 			const reasoningContent = reasoningChunks.join('');
-			yield { content: visibleContent, toolCalls: parsedToolCalls, ...(reasoningContent ? { reasoningContent } : {}) };
+			yield { content: visibleContent, toolCalls: parsedToolCalls, ...(hasReasoningContent ? { reasoningContent } : {}) };
 		} finally {
 			this.inFlightUsage = null;
 			if (this.activeController === controller) this.activeController = null;
@@ -954,7 +956,7 @@ export class NimClient {
 						function: { name: toWireToolName(tc.name), arguments: JSON.stringify(tc.arguments) },
 					})),
 				};
-				if (m.reasoningContent) Object.assign(serialized, { reasoning_content: m.reasoningContent });
+				if (typeof m.reasoningContent === 'string') Object.assign(serialized, { reasoning_content: m.reasoningContent });
 				return serialized;
 			}
 			const serialized = { role: m.role as 'system' | 'user' | 'assistant', content: this.messageContent(m) };
@@ -1010,7 +1012,7 @@ export class NimClient {
 	    content = removeToolCallMarkup(stripToolCallJson(content));
 
 		if (this.activeController === controller) this.activeController = null;
-		return { content, toolCalls, ...(reasoningContent ? { reasoningContent } : {}) };
+		return { content, toolCalls, ...(typeof reasoningContent === 'string' ? { reasoningContent } : {}) };
   }
 }
 
