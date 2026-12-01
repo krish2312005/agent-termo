@@ -935,9 +935,9 @@ function App() {
       lastOmniaActivityCount = currentEntries.length;
       return;
     }
-    const activityCount = groupOmniaActivityEntries(currentEntries).length;
-    const nextMax = getOmniaDashboardItemCount(current.run, activityCount) - 1;
     if (currentEntries.length !== lastOmniaActivityCount) {
+      const activityCount = groupOmniaActivityEntries(currentEntries).length;
+      const nextMax = getOmniaDashboardItemCount(current.run, activityCount) - 1;
       setOmniaDashboardState((state) => state
         ? { ...state, selected: getOmniaSelectionAfterActivity(state.selected, nextMax, omniaDashboardFollowLatest) }
         : state);
