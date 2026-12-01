@@ -5,6 +5,7 @@ import {
   estimateContextTokens,
   parseContextWindowTokens,
   prepareConversationForRequest,
+  repairPendingToolCallResults,
   recordContextTokenUsage,
   resolveContextBudget,
 } from '../../src/runtime/context.js';
@@ -32,6 +33,65 @@ describe('context budgeting and compaction', () => {
     }]);
     expect(withTools).toBeGreaterThan(plain);
     expect(plain).toBeGreaterThan(estimateContextTokens([message('system', 'System prompt')]));
+  });
+
+  it('repairs interrupted tool-call batches before sending another provider request', () => {
+    const conversation: ConversationMessage[] = [
+      message('system', 'System prompt'),
+      message('user', 'Implement the requested feature.'),
+      message('assistant', '', {
+        toolCalls: [
+          { id: 'call-read', name: 'file:read', arguments: { path: 'src/main.ts' } },
+          { id: 'call-test', name: 'bash:execute', arguments: { command: 'bun test' } },
+        ],
+      }),
+      message('tool', 'Tool: file:read\\nStatus: success\\nOutput: source', { id: 'call-read' }),
+      message('user', 'Continue from the interrupted run.'),
+    ];
+
+    expect(repairPendingToolCallResults(conversation)).toBe(1);
+    const assistantIndex = conversation.findIndex((item) => item.role === 'assistant' && item.toolCalls?.length);
+    expect(conversation[assistantIndex + 1]?.id).toBe('call-read');
+    expect(conversation[assistantIndex + 2]).toMatchObject({
+      id: 'call-test',
+      role: 'tool',
+    });
+    expect(conversation[assistantIndex + 2]?.content).toContain('Status: failure');
+    expect(conversation[assistantIndex + 2]?.content).toContain('inspect the current state');
+    expect(repairPendingToolCallResults(conversation)).toBe(0);
+  });
+
+  it('keeps protected tool results adjacent to their assistant tool calls during compaction', () => {
+    const conversation: ConversationMessage[] = [
+      message('system', 'System prompt'),
+      message('user', 'Original project objective.'),
+      message('assistant', '', {
+        toolCalls: [{ id: 'old-call', name: 'bash:execute', arguments: { command: 'bun test' } }],
+      }),
+      message('tool', 'Tool: bash:execute\\nStatus: failure\\nError: test failed', { id: 'old-call' }),
+    ];
+    for (let index = 0; index < 6; index++) {
+      conversation.push(message('user', 'Intermediate request ' + index + ' ' + 'x'.repeat(2_500)));
+      conversation.push(message('assistant', 'Intermediate response ' + index + ' ' + 'y'.repeat(2_500)));
+    }
+    conversation.push(message('user', 'Current goal: resume the failed test.'));
+
+    const previousWindow = process.env.AGENT_TERMO_CONTEXT_WINDOW;
+    const previousOutput = process.env.AGENT_TERMO_OUTPUT_RESERVE_TOKENS;
+    process.env.AGENT_TERMO_CONTEXT_WINDOW = '4096';
+    process.env.AGENT_TERMO_OUTPUT_RESERVE_TOKENS = '1024';
+    try {
+      const result = prepareConversationForRequest(conversation, 'tool-pair-compaction-test');
+      expect(result.compacted).toBe(true);
+      const assistantIndex = conversation.findIndex((item) => item.role === 'assistant' && item.toolCalls?.some((call) => call.id === 'old-call'));
+      expect(assistantIndex).toBeGreaterThanOrEqual(0);
+      expect(conversation[assistantIndex + 1]).toMatchObject({ role: 'tool', id: 'old-call' });
+    } finally {
+      if (previousWindow === undefined) delete process.env.AGENT_TERMO_CONTEXT_WINDOW;
+      else process.env.AGENT_TERMO_CONTEXT_WINDOW = previousWindow;
+      if (previousOutput === undefined) delete process.env.AGENT_TERMO_OUTPUT_RESERVE_TOKENS;
+      else process.env.AGENT_TERMO_OUTPUT_RESERVE_TOKENS = previousOutput;
+    }
   });
 
   it('uses a less aggressive text estimate and calibrates it with exact provider usage', () => {
