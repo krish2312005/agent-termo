@@ -22,7 +22,7 @@ import { GIT_GRAPH_COLORS, ROLES } from "./theme.js";
 import type { GitBranchInfo, GitDashboardData, GitGraphRow, GitHubSummary } from "../runtime/git-graph.js";
 import { getGitDashboardItemCount, GitDashboardView, isDashboardEnterKey, type GitDashboardFeedback, type GitDashboardTab } from "./git-dashboard.js";
 import { OmniaDashboardView, getOmniaDashboardItemCount, groupOmniaActivityEntries, shouldReopenOmniaDashboard } from "./omnia-dashboard.js";
-import { formatOmniaReport, loadOmniaRun } from "../runtime/omnia/index.js";
+import { formatOmniaReport, loadOmniaRun, subscribeOmniaRun } from "../runtime/omnia/index.js";
 import type { OmniaRun } from "../runtime/omnia/types.js";
 import type { PermissionMode } from "../types/index.js";
 import { MAIN_AGENT_ID, listSubAgents } from "../runtime/subagents.js";
@@ -136,23 +136,37 @@ const [omniaDashboardVisible, setOmniaDashboardVisible] = createSignal(false);
 let omniaReturnFocusMode: "composer" | "navigator" = "composer";
 let omniaReturnInputActive = true;
 
+let unsubscribeOmniaRun: (() => void) | null = null;
+let omniaDashboardFollowLatest = true;
+
+function unsubscribeFromOmniaRun(): void {
+  unsubscribeOmniaRun?.();
+  unsubscribeOmniaRun = null;
+}
+
+function applyOmniaDashboardRun(latest: OmniaRun): void {
+  const current = omniaDashboardState();
+  if (!current || current.runId !== latest.id) return;
+  const max = Math.max(0, getOmniaDashboardItemCount(latest, groupOmniaActivityEntries(entries()).length) - 1);
+  setOmniaDashboardState((state) => state
+    ? { ...state, run: latest, selected: omniaDashboardFollowLatest ? max : Math.min(state.selected, max) }
+    : state);
+  if (["completed", "completed_with_warnings", "blocked", "failed", "cancelled"].includes(latest.status)) {
+    unsubscribeFromOmniaRun();
+  }
+}
+
+function subscribeToOmniaRun(projectRoot: string, runId: string): void {
+  unsubscribeFromOmniaRun();
+  unsubscribeOmniaRun = subscribeOmniaRun(projectRoot, runId, applyOmniaDashboardRun);
+}
+
+/** Manual refresh remains available with R; normal live updates are event-driven. */
 function refreshOmniaDashboardRun(): void {
   const current = omniaDashboardState();
   if (!current) return;
   const latest = loadOmniaRun(current.projectRoot, current.runId);
-  if (!latest) return;
-  setOmniaDashboardState((state) => state ? { ...state, run: latest } : state);
-  if (["completed", "completed_with_warnings", "blocked", "failed", "cancelled"].includes(latest.status) && omniaDashboardTicker) {
-    clearInterval(omniaDashboardTicker);
-    omniaDashboardTicker = null;
-  }
-}
-
-function ensureOmniaDashboardTicker(): void {
-  if (omniaDashboardTicker) return;
-  const run = omniaDashboardState()?.run;
-  if (run && ["completed", "completed_with_warnings", "blocked", "failed", "cancelled"].includes(run.status)) return;
-  omniaDashboardTicker = setInterval(refreshOmniaDashboardRun, 750);
+  if (latest) applyOmniaDashboardRun(latest);
 }
 
 export function isOmniaDashboardVisible(): boolean {
@@ -174,11 +188,12 @@ export function openOmniaDashboard(projectRoot: string, runId: string): void {
     omniaReturnInputActive = inputActive();
   }
   if (gitDashboardState()) closeGitDashboard();
+  omniaDashboardFollowLatest = true;
   setOmniaDashboardState({ projectRoot, runId, run, selected: Math.max(0, getOmniaDashboardItemCount(run, groupOmniaActivityEntries(entries()).length) - 1) });
   setOmniaDashboardVisible(true);
   setInputActive(false);
   textarea?.blur();
-  ensureOmniaDashboardTicker();
+  subscribeToOmniaRun(projectRoot, runId);
 }
 
 export function reopenOmniaDashboard(): boolean {
@@ -191,6 +206,7 @@ export function reopenOmniaDashboard(): boolean {
     omniaReturnInputActive = inputActive();
   }
   if (gitDashboardState()) closeGitDashboard();
+  omniaDashboardFollowLatest = true;
   setOmniaDashboardState({
     ...current,
     run: latest,
@@ -199,13 +215,14 @@ export function reopenOmniaDashboard(): boolean {
   setOmniaDashboardVisible(true);
   setInputActive(false);
   textarea?.blur();
-  ensureOmniaDashboardTicker();
+  subscribeToOmniaRun(current.projectRoot, current.runId);
   return true;
 }
 
 export function closeOmniaDashboard(): void {
   if (!omniaDashboardVisible()) return;
-  // Dismiss only the view. Keep the run, live activity and refresh subscription alive.
+  // Dismiss the view and unsubscribe; reopening performs one fresh read.
+  unsubscribeFromOmniaRun();
   setOmniaDashboardVisible(false);
   setFocusMode(omniaReturnFocusMode);
   setInputActive(omniaReturnInputActive);
@@ -258,7 +275,6 @@ const scrollPositions = new Map<string, number>();
 const atBottomByAgent = new Map<string, boolean>();
 let scrollbox: ScrollBoxRenderable | undefined;
 let liveTicker: ReturnType<typeof setInterval> | null = null;
-let omniaDashboardTicker: ReturnType<typeof setInterval> | null = null;
 let leaderTimer: ReturnType<typeof setTimeout> | null = null;
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 let statusTimer: ReturnType<typeof setTimeout> | null = null;
@@ -850,8 +866,7 @@ function App() {
   syncLiveTicker(currentNodes());
   onCleanup(() => {
     if (liveTicker) clearInterval(liveTicker);
-    if (omniaDashboardTicker) clearInterval(omniaDashboardTicker);
-    omniaDashboardTicker = null;
+    unsubscribeFromOmniaRun();
     if (leaderTimer) clearTimeout(leaderTimer);
     if (noticeTimer) clearTimeout(noticeTimer);
     if (statusTimer) clearTimeout(statusTimer);
@@ -882,7 +897,7 @@ function App() {
     }
     const previousMax = getOmniaDashboardItemCount(current.run, groupOmniaActivityEntries(currentEntries.slice(0, lastOmniaActivityCount)).length) - 1;
     const nextMax = getOmniaDashboardItemCount(current.run, groupOmniaActivityEntries(currentEntries).length) - 1;
-    if (currentEntries.length !== lastOmniaActivityCount && current.selected >= previousMax) {
+    if (currentEntries.length !== lastOmniaActivityCount && omniaDashboardFollowLatest) {
       setOmniaDashboardState((state) => state ? { ...state, selected: nextMax } : state);
     }
     lastOmniaActivityCount = currentEntries.length;
@@ -1148,8 +1163,7 @@ function App() {
           : omniaDashboard.selected + (name === "down" || name === "pagedown" ? step : name === "up" || name === "pageup" ? -step : 0);
         setOmniaDashboardState((current) => current ? { ...current, selected: Math.max(0, Math.min(max, next)) } : current);
       } else if (key.text?.toLowerCase() === "r") {
-        const latest = loadOmniaRun(omniaDashboard.projectRoot, omniaDashboard.runId);
-        if (latest) setOmniaDashboardState((current) => current ? { ...current, run: latest } : current);
+        refreshOmniaDashboardRun();
       }
       event.preventDefault();
       return;
@@ -1528,6 +1542,7 @@ function App() {
               width={terminalColumns()}
               selected={omniaDashboardState()!.selected}
               activity={entries()}
+              onScrollStateChange={(atBottom) => { omniaDashboardFollowLatest = atBottom; }}
             />
           }>
             <GitDashboardView
