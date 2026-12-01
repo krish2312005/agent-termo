@@ -58,6 +58,7 @@ import { getGitCommitDetails, getGitFileDiff, getGitHubSummary, loadGitDashboard
 import { AgentEventHub } from './runtime/events.js';
 import { agentActivityReportPath, agentWorkReportPath, writeAgentActivityReport } from './runtime/agent-reports.js';
 import {
+	removeSubAgentActivity,
 	addSubAgentProgress,
 	approvalRequesterLabel,
 	beginSubAgentRun,
@@ -85,7 +86,7 @@ import {
 	takeQueuedMainMessage,
 	type AgentMessageResult,
 } from './runtime/agent-workspace.js';
-import { getSelectedAgentId } from './runtime/agent-selection.js';
+
 import { installTerminalTitle, restoreTerminalTitle } from './ui/terminal-title.js';
 import {
 	printWelcome,
