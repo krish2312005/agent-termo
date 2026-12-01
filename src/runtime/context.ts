@@ -177,7 +177,7 @@ export function repairPendingToolCallResults(
     for (const message of messages) {
       if (message.role !== 'tool' || pairedResults.has(message)) continue;
       message.role = 'assistant';
-      message.content = '[Recovered orphaned tool output from an earlier interrupted or compacted turn.]\n\n' + message.content;
+      // Preserve the original tool output byte-for-byte; only its role changes.
       repairedCount++;
     }
   }
