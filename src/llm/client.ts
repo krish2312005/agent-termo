@@ -139,6 +139,75 @@ export const MALFORMED_MODEL_OUTPUT_MESSAGE =
  * repetition. Native tool-call markup (`<tool_call>`) does not match the
  * control-token pattern, so legitimate markup is never treated as degenerate.
  */
+const REPEATED_CLOSING_MARKER = '<|close|>message<|sep|>';
+
+/**
+ * Incremental equivalent of isDegenerateModelOutput for streamed responses.
+ * Keeps only the current line and short marker tails instead of rebuilding
+ * and rescanning the entire response after every provider chunk.
+ */
+export class DegenerateModelOutputStreamGuard {
+	private currentLine = '';
+	private previousLine = '';
+	private repeatedLineCount = 0;
+	private controlTail = '';
+	private closingTail = '';
+	private closingMarkerCount = 0;
+	private hasControlToken = false;
+	private detected = false;
+
+	push(chunk: string): boolean {
+		if (!chunk || this.detected) return this.detected;
+
+		const controlScan = this.controlTail + chunk;
+		if (RAW_CONTROL_TOKEN.test(controlScan)) this.hasControlToken = true;
+		this.controlTail = controlScan.slice(-8);
+
+		const closingScan = this.closingTail + chunk;
+		let cursor = 0;
+		let match = closingScan.indexOf(REPEATED_CLOSING_MARKER, cursor);
+		while (match >= 0) {
+			if (match + REPEATED_CLOSING_MARKER.length > this.closingTail.length) {
+				this.closingMarkerCount++;
+			}
+			cursor = match + REPEATED_CLOSING_MARKER.length;
+			match = closingScan.indexOf(REPEATED_CLOSING_MARKER, cursor);
+		}
+		this.closingTail = closingScan.slice(-(REPEATED_CLOSING_MARKER.length - 1));
+		if (this.hasControlToken && this.closingMarkerCount >= DEGENERATE_REPEAT_THRESHOLD) {
+			this.detected = true;
+			return true;
+		}
+
+		let offset = 0;
+		let newline = chunk.indexOf('\\n', offset);
+		while (newline >= 0) {
+			this.currentLine += chunk.slice(offset, newline);
+			this.recordLine(this.currentLine.endsWith('\\r') ? this.currentLine.slice(0, -1) : this.currentLine);
+			this.currentLine = '';
+			offset = newline + 1;
+			newline = chunk.indexOf('\\n', offset);
+		}
+		this.currentLine += chunk.slice(offset);
+		return this.detected;
+	}
+
+	finish(): boolean {
+		if (!this.detected && this.currentLine) {
+			this.recordLine(this.currentLine.endsWith('\\r') ? this.currentLine.slice(0, -1) : this.currentLine);
+			this.currentLine = '';
+		}
+		return this.detected;
+	}
+
+	private recordLine(line: string): void {
+		if (line && line === this.previousLine) this.repeatedLineCount++;
+		else this.repeatedLineCount = line ? 1 : 0;
+		this.previousLine = line;
+		if (this.hasControlToken && this.repeatedLineCount >= DEGENERATE_REPEAT_THRESHOLD) this.detected = true;
+	}
+}
+
 export function isDegenerateModelOutput(text: string): boolean {
 	if (!text || !RAW_CONTROL_TOKEN.test(text)) return false;
 
@@ -814,6 +883,7 @@ export class NimClient {
 			});
 
 			const rawChunks: string[] = [];
+			const outputGuard = new DegenerateModelOutputStreamGuard();
 			const textFilter = new ToolCallTextFilter();
 			const toolCalls = new ToolCallStreamAccumulator();
 			const toolCallSnapshots = new Map<number, { name: string; arguments: string }>();
@@ -867,8 +937,7 @@ export class NimClient {
 					rawChunks.push(rawContent);
 					outputCharacters += rawContent.length;
 					this.updateRequestOutputUsage(Math.ceil(outputCharacters / 4));
-					const accumulated = rawChunks.join('');
-					if (isDegenerateModelOutput(accumulated)) {
+					if (outputGuard.push(rawContent)) {
 						controller.abort();
 						throw new MalformedModelOutputError(MALFORMED_MODEL_OUTPUT_MESSAGE);
 					}
@@ -896,6 +965,7 @@ export class NimClient {
 				}
 			}
 
+			if (outputGuard.finish()) throw new MalformedModelOutputError(MALFORMED_MODEL_OUTPUT_MESSAGE);
 			const tailVisible = textFilter.flush();
 			if (tailVisible) emitTextChunk(tailVisible);
 			if (!insideMarkupCall) emitVisible(pendingText);
