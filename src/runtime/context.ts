@@ -445,7 +445,7 @@ export function prepareConversationForRequest(
     archivedMessages.push(...shortenToolMessages(
       working,
       Math.max(2_000, Math.floor(TOOL_MESSAGE_LIMIT * 0.6)),
-    ));
+    ).filter((message) => !preShortenedIds.has(message.id)));
   }
   repairPendingToolCallResults(working);
   const estimatedAfterTokens = estimateContextTokens(working, tools, model);
