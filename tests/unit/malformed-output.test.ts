@@ -78,7 +78,7 @@ describe('isDegenerateModelOutput', () => {
 
 	it('detects repeated control-token lines when streamed one character at a time', () => {
 		const guard = new DegenerateModelOutputStreamGuard();
-		const payload = Array.from({ length: 6 }, () => '<|open|>loop<|sep|>').join('\\n');
+		const payload = Array.from({ length: 6 }, () => '<|open|>loop<|sep|>').join('\n');
 		let detected = false;
 		for (const character of payload) detected = guard.push(character) || detected;
 		expect(detected || guard.finish()).toBe(true);
