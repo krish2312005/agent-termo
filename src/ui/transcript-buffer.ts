@@ -16,23 +16,27 @@ export function boundUiEntryContent(content: string): string {
 }
 
 /** Append entries while keeping the visible transcript bounded by both count and characters. */
+function trimBoundedUiEntries<T extends UiTranscriptEntry>(entries: readonly T[]): T[] {
+  let start = Math.max(0, entries.length - MAX_UI_TRANSCRIPT_ENTRIES);
+  let characters = 0;
+  for (let index = start; index < entries.length; index++) characters += entries[index]!.content.length;
+  while (start < entries.length - 1 && characters > MAX_UI_TRANSCRIPT_CHARACTERS) {
+    characters -= entries[start]!.content.length;
+    start++;
+  }
+  return entries.slice(start);
+}
+
+/** Append entries while keeping the visible transcript bounded by both count and characters. */
 export function appendBoundedUiEntries<T extends UiTranscriptEntry>(
   current: readonly T[],
   additions: readonly T[],
 ): T[] {
   if (additions.length === 0) return current as T[];
-  const combined = [
+  return trimBoundedUiEntries([
     ...current,
     ...additions.map((entry) => ({ ...entry, content: boundUiEntryContent(entry.content) })),
-  ];
-  let start = Math.max(0, combined.length - MAX_UI_TRANSCRIPT_ENTRIES);
-  let characters = 0;
-  for (let index = start; index < combined.length; index++) characters += combined[index]!.content.length;
-  while (start < combined.length - 1 && characters > MAX_UI_TRANSCRIPT_CHARACTERS) {
-    characters -= combined[start]!.content.length;
-    start++;
-  }
-  return combined.slice(start);
+  ]);
 }
 
 /** Coalesce streamed text into one bounded entry without mapping the whole transcript. */
@@ -48,5 +52,5 @@ export function appendBoundedUiEntryDelta<T extends UiTranscriptEntry>(
   const entry = current[index]!;
   const next = [...current];
   next[index] = { ...entry, content: boundUiEntryContent(entry.content + delta) };
-  return next;
+  return trimBoundedUiEntries(next);
 }
