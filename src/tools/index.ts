@@ -131,8 +131,8 @@ async function toolMemoryRemember(args: Record<string, unknown>, projectRoot: st
 	const entry = String(args.entry ?? '').trim();
 	if (!entry) return { id: '', name: 'memory:remember', success: false, error: 'entry is required', durationMs: 0 };
 	if (entry.length > 4_000) return { id: '', name: 'memory:remember', success: false, error: 'Memory entries must be 4,000 characters or fewer.', durationMs: 0 };
-	await appendToMemory(projectRoot, entry);
-	return { id: '', name: 'memory:remember', success: true, output: 'Saved durable project memory to docs/MEMORY.md.', durationMs: 0 };
+	const memoryPath = await appendToMemory(projectRoot, entry);
+	return { id: '', name: 'memory:remember', success: true, output: 'Saved durable project memory to ' + relative(projectRoot, memoryPath) + '.', durationMs: 0 };
 }
 
 const TOOL_MAP: Record<string, (...args: any[]) => Promise<ToolResult>> = {
