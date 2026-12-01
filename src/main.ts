@@ -1018,6 +1018,7 @@ interface DelegatedAgentSession {
 
 const delegatedSessions = new Map<string, DelegatedAgentSession>();
 const MAX_RETAINED_DELEGATED_SESSIONS = 8;
+const MAX_PARALLEL_DELEGATIONS = 2;
 type AssistantDeltaEvent = Extract<AgentTranscriptEvent, { type: 'assistant.delta' }>;
 const pendingDelegatedTranscriptDeltas = new Map<string, {
   session: DelegatedAgentSession;
@@ -1731,8 +1732,8 @@ export async function runToolLoop(
 			}
 		};
 		if (allDelegations) {
-			for (let offset = 0; offset < toolCalls.length; offset += 2) {
-				const batch = toolCalls.slice(offset, offset + 2);
+			for (let offset = 0; offset < toolCalls.length; offset += MAX_PARALLEL_DELEGATIONS) {
+				const batch = toolCalls.slice(offset, offset + MAX_PARALLEL_DELEGATIONS);
 				executions.push(...await Promise.all(batch.map(async (tc) => {
 					const blocked = blockedResult(tc);
 					if (blocked) return blocked;
