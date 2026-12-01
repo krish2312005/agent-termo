@@ -1414,7 +1414,7 @@ async function runDelegatedTurn(session: DelegatedAgentSession, verificationText
 			id: session.toolCallId,
 			name: session.toolName,
 			success: true,
-			output: `[${session.agentName}]\n${output}\n\nWork report: ${session.workReportPath}\nActivity log: ${activityPath}\nConversation archive: .agent-termo/sessions/${session.archiveSessionId}.archive.jsonl`,
+			output: `[${session.agentName}]\n${output}\n\nWork report: ${session.workReportPath}\nActivity log: ${activityPath}\nConversation archive (created when compaction occurs): .agent-termo/sessions/${session.archiveSessionId}.archive.jsonl`,
 			durationMs: Date.now() - started,
 		};
 	} catch (error) {
