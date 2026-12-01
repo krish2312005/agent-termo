@@ -266,6 +266,14 @@ export function setSubAgentQueued(id: string, count: number): void {
 	emit({ type: 'queued', id });
 }
 
+/** Forget one finished agent after its interactive session has been evicted. */
+export function removeSubAgentActivity(id: string): void {
+	const activity = activities.get(id);
+	if (!activity || activity.status === 'running' || activity.status === 'waiting') return;
+	activities.delete(id);
+	emit({ type: 'run' });
+}
+
 /** Clear every row (used by /clear) while keeping listeners subscribed. */
 export function clearSubAgentActivity(): void {
 	activities.clear();
