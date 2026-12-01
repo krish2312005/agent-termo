@@ -87,7 +87,7 @@ describe('isDegenerateModelOutput', () => {
 	it('detects repeated very long lines without retaining their full text', () => {
 		const guard = new DegenerateModelOutputStreamGuard();
 		const line = '<|open|>' + 'x'.repeat(100_000);
-		const payload = Array.from({ length: 6 }, () => line).join('\\r\\n');
+		const payload = Array.from({ length: 6 }, () => line).join('\r\n');
 		let detected = false;
 		for (let index = 0; index < payload.length; index += 8_192) {
 			detected = guard.push(payload.slice(index, index + 8_192)) || detected;
