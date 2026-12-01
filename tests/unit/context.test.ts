@@ -386,6 +386,56 @@ describe('context budgeting and compaction', () => {
     }
   });
 
+  it('clips oversized latest and failed tool results before sending the next request', () => {
+    const failedOutput = 'Tool: bash:execute\\nStatus: failure\\nError: ' + 'x'.repeat(40_000) + 'END-DIAGNOSTIC';
+    const conversation: ConversationMessage[] = [
+      message('system', 'System'),
+      message('user', 'Run the failing command.'),
+      message('assistant', '', {
+        toolCalls: [{ id: 'failed-call', name: 'bash:execute', arguments: { command: 'npm test' } }],
+      }),
+      message('tool', failedOutput, { id: 'failed-call' }),
+    ];
+    const result = prepareConversationForRequest(conversation, 'large-protected-tool-output-test');
+
+    expect(result.compacted).toBe(true);
+    expect(result.archivedMessages).toHaveLength(1);
+    expect(result.archivedMessages[0]?.content).toBe(failedOutput);
+    expect(conversation.at(-1)?.content.length).toBeLessThan(10_000);
+    expect(conversation.at(-1)?.content).toContain('Status: failure');
+    expect(conversation.at(-1)?.content).toContain('END-DIAGNOSTIC');
+  });
+
+  it('uses a separate retention budget without changing the model input limit', () => {
+    const conversation: ConversationMessage[] = [message('system', 'System prompt')];
+    for (let index = 0; index < 18; index++) {
+      conversation.push(message('user', 'request ' + index + ' ' + 'x'.repeat(4_000)));
+      conversation.push(message('assistant', 'response ' + index + ' ' + 'y'.repeat(2_000)));
+    }
+    const previousWindow = process.env.AGENT_TERMO_CONTEXT_WINDOW;
+    const previousOutput = process.env.AGENT_TERMO_OUTPUT_RESERVE_TOKENS;
+    const previousSafety = process.env.AGENT_TERMO_CONTEXT_SAFETY_MARGIN;
+    process.env.AGENT_TERMO_CONTEXT_WINDOW = '262144';
+    process.env.AGENT_TERMO_OUTPUT_RESERVE_TOKENS = '8192';
+    process.env.AGENT_TERMO_CONTEXT_SAFETY_MARGIN = '2048';
+    try {
+      const result = prepareConversationForRequest(conversation, 'subagent-retention-budget-test', undefined, {
+        retentionBudgetTokens: 12_000,
+      });
+      expect(result.budget.contextWindowTokens).toBe(262_144);
+      expect(result.budget.inputBudgetTokens).toBeGreaterThan(12_000);
+      expect(result.compacted).toBe(true);
+      expect(result.estimatedAfterTokens).toBeLessThan(result.estimatedBeforeTokens);
+    } finally {
+      if (previousWindow === undefined) delete process.env.AGENT_TERMO_CONTEXT_WINDOW;
+      else process.env.AGENT_TERMO_CONTEXT_WINDOW = previousWindow;
+      if (previousOutput === undefined) delete process.env.AGENT_TERMO_OUTPUT_RESERVE_TOKENS;
+      else process.env.AGENT_TERMO_OUTPUT_RESERVE_TOKENS = previousOutput;
+      if (previousSafety === undefined) delete process.env.AGENT_TERMO_CONTEXT_SAFETY_MARGIN;
+      else process.env.AGENT_TERMO_CONTEXT_SAFETY_MARGIN = previousSafety;
+    }
+  });
+
   it('automatically compacts at the configured 78% input-budget threshold', () => {
     const conversation: ConversationMessage[] = [message('system', 'System prompt')];
     for (let index = 0; index < 14; index++) {
