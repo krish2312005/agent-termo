@@ -109,6 +109,61 @@ export function resolveContextBudget(
 }
 
 /** Approximate serialized prompt size. Exact provider usage calibrates this per model. */
+/**
+ * Ensure every assistant tool call has exactly one immediately-following tool
+ * result. A stopped or crashed run can persist only part of a parallel batch;
+ * providers reject that incomplete assistant/tool exchange on the next request.
+ */
+export function repairPendingToolCallResults(messages: ConversationMessage[]): number {
+  let repairedCount = 0;
+  for (let index = 0; index < messages.length; index++) {
+    const assistant = messages[index]!;
+    if (assistant.role !== 'assistant' || !assistant.toolCalls?.length) continue;
+
+    const callIds = new Set(assistant.toolCalls.map((call) => call.id));
+    const existing: ConversationMessage[] = [];
+    let next = index + 1;
+    while (next < messages.length && messages[next]?.role === 'tool') {
+      existing.push(messages[next]!);
+      next++;
+    }
+
+    const results = new Map<string, ConversationMessage>();
+    const orphaned: ConversationMessage[] = [];
+    for (const result of existing) {
+      if (callIds.has(result.id) && !results.has(result.id)) results.set(result.id, result);
+      else orphaned.push(result);
+    }
+
+    const ordered = assistant.toolCalls.map((call) => results.get(call.id) ?? {
+      id: call.id,
+      role: 'tool' as const,
+      content: [
+        'Tool: ' + call.name,
+        'Status: failure',
+        'Error: No tool result was recorded before the conversation was interrupted. Do not assume this action ran; inspect the current state before retrying it.',
+      ].join('\n'),
+      timestamp: new Date(),
+    });
+    if (orphaned.length > 0 && ordered.length > 0) {
+      ordered[0] = {
+        ...ordered[0]!,
+        content: ordered[0]!.content + '\n\nRecovered unmatched tool output:\n' +
+          orphaned.map((result) => result.content).join('\n\n'),
+      };
+    }
+
+    const alreadyOrdered = existing.length === ordered.length &&
+      existing.every((message, resultIndex) => message === ordered[resultIndex]);
+    if (!alreadyOrdered) {
+      messages.splice(index + 1, existing.length, ...ordered);
+      repairedCount++;
+    }
+    index += ordered.length;
+  }
+  return repairedCount;
+}
+
 export function estimateContextTokens(messages: ConversationMessage[], tools?: unknown[], model?: string): number {
   let textCharacters = 0;
   let structuredCharacters = 0;
@@ -188,6 +243,22 @@ function collectProtectedMessages(conversation: ConversationMessage[]): Set<Conv
   for (const tool of tools) {
     if (tool.content.includes('Status: failure')) protectedMessages.add(tool);
   }
+  // Keep a tool-call assistant message together with all its results whenever
+  // any result is protected; moving only the result would create an orphaned
+  // tool message and break provider history validation.
+  for (let index = 0; index < conversation.length; index++) {
+    const assistant = conversation[index]!;
+    if (assistant.role !== 'assistant' || !assistant.toolCalls?.length) continue;
+    const callIds = new Set(assistant.toolCalls.map((call) => call.id));
+    const results: ConversationMessage[] = [];
+    for (let next = index + 1; next < conversation.length && conversation[next]?.role === 'tool'; next++) {
+      if (callIds.has(conversation[next]!.id)) results.push(conversation[next]!);
+    }
+    if (results.some((result) => protectedMessages.has(result))) {
+      protectedMessages.add(assistant);
+      for (const result of results) protectedMessages.add(result);
+    }
+  }
   return protectedMessages;
 }
 
@@ -245,6 +316,7 @@ export function compactConversation(
   conversation: ConversationMessage[],
   keepRecentTurns = 4,
 ): { message: string; archivedMessages: ConversationMessage[] } {
+  repairPendingToolCallResults(conversation);
   const snapshot = makeCompactionSnapshot(conversation, Math.max(1, keepRecentTurns));
   if (!snapshot) {
     return {
@@ -280,6 +352,7 @@ export function prepareConversationForRequest(
   tools?: unknown[],
   options: { aggressive?: boolean } = {},
 ): ContextPreparation {
+  repairPendingToolCallResults(conversation);
   const budget = resolveContextBudget(model);
   const estimatedBeforeTokens = estimateContextTokens(conversation, tools, model);
   const target = options.aggressive
