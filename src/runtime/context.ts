@@ -170,16 +170,16 @@ export function repairPendingToolCallResults(
   }
 
   if (options.normalizeOrphans !== false) {
-  // Older compaction versions could retain a tool result after removing the
-  // assistant message that declared its tool call. Keep the output as history,
-  // but convert it to an ordinary assistant note so providers do not receive
-  // a tool message with no preceding tool-call parent.
-  for (const message of messages) {
-    if (message.role !== 'tool' || pairedResults.has(message)) continue;
-    message.role = 'assistant';
-    message.content = '[Recovered orphaned tool output from an earlier interrupted or compacted turn.]\n\n' + message.content;
-    repairedCount++;
-  }
+    // Older compaction versions could retain a tool result after removing the
+    // assistant message that declared its tool call. Keep the output as history,
+    // but convert it to an ordinary assistant note so providers do not receive
+    // a tool message with no preceding tool-call parent.
+    for (const message of messages) {
+      if (message.role !== 'tool' || pairedResults.has(message)) continue;
+      message.role = 'assistant';
+      message.content = '[Recovered orphaned tool output from an earlier interrupted or compacted turn.]\n\n' + message.content;
+      repairedCount++;
+    }
   }
   return repairedCount;
 }
