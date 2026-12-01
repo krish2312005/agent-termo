@@ -973,6 +973,7 @@ async function executeToolWithReview(
 }
 
 const DELEGATED_TIME_BUDGET_MS = 10 * 60 * 1000;
+const MAX_PARALLEL_DELEGATIONS = 2;
 const MAX_RETAINED_DELEGATED_SESSIONS = 4;
 
 /**
@@ -1684,25 +1685,25 @@ export async function runToolLoop(
 			}
 		};
 		if (allDelegations) {
-			for (let offset = 0; offset < toolCalls.length; offset += 2) {
-				const batch = toolCalls.slice(offset, offset + 2);
-				executions.push(...await Promise.all(batch.map(async (tc) => {
-				const blocked = blockedResult(tc);
-				if (blocked) return blocked;
-				events.publish({ type: 'tool.started', sessionId, turnId, toolCallId: tc.id, name: tc.name, args: tc.arguments, at: Date.now() });
-				const missing = getMissingRequiredToolArguments(tc.name, tc.arguments, availableToolDefinitions);
-				if (missing.length > 0) {
-					const toolResult = {
-						name: tc.name,
-						success: false,
-						error: 'Not executed: missing required argument(s): ' + missing.join(', ') + '. Return a corrected tool call with each required value.',
-					};
-					events.publish({ type: 'tool.completed', sessionId, turnId, toolCallId: tc.id, name: tc.name, success: false, at: Date.now() });
+			for (let offset = 0; offset < toolCalls.length; offset += MAX_PARALLEL_DELEGATIONS) {
+				const batch = toolCalls.slice(offset, offset + MAX_PARALLEL_DELEGATIONS);
+					executions.push(...await Promise.all(batch.map(async (tc) => {
+					const blocked = blockedResult(tc);
+					if (blocked) return blocked;
+					events.publish({ type: 'tool.started', sessionId, turnId, toolCallId: tc.id, name: tc.name, args: tc.arguments, at: Date.now() });
+					const missing = getMissingRequiredToolArguments(tc.name, tc.arguments, availableToolDefinitions);
+					if (missing.length > 0) {
+						const toolResult = {
+							name: tc.name,
+							success: false,
+							error: 'Not executed: missing required argument(s): ' + missing.join(', ') + '. Return a corrected tool call with each required value.',
+						};
+						events.publish({ type: 'tool.completed', sessionId, turnId, toolCallId: tc.id, name: tc.name, success: false, at: Date.now() });
+						return { toolResult, applied: false };
+					}
+					const toolResult = await runDelegatedAgent(projectRoot, tc, nimClient, input, permissionMode, allowedCommands, taskState, getCheckpointId, parentContextExcerpt(conversation));
+					events.publish({ type: 'tool.completed', sessionId, turnId, toolCallId: tc.id, name: tc.name, success: toolResult.success, at: Date.now() });
 					return { toolResult, applied: false };
-				}
-				const toolResult = await runDelegatedAgent(projectRoot, tc, nimClient, input, permissionMode, allowedCommands, taskState, getCheckpointId, parentContextExcerpt(conversation));
-				events.publish({ type: 'tool.completed', sessionId, turnId, toolCallId: tc.id, name: tc.name, success: toolResult.success, at: Date.now() });
-				return { toolResult, applied: false };
 			})));
 			}
 			for (const [index, tc] of toolCalls.entries()) recordToolCallOutcome(tc, executions[index]!);
