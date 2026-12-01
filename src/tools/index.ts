@@ -23,16 +23,63 @@ const MAX_GLOB_RESULTS = 500;
 const MAX_GREP_MATCHES = 300;
 const MAX_GREP_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_BASH_OUTPUT = 60_000;
+const MAX_READ_CACHE_ENTRIES = 48;
+const MAX_READ_CACHE_BYTES = 8 * 1024 * 1024;
+const MAX_CACHED_READ_BYTES = 512 * 1024;
+const MAX_GLOB_CACHE_ENTRIES = 32;
+const MAX_GLOB_CACHE_BYTES = 2 * 1024 * 1024;
 
-interface ReadCacheEntry { mtimeMs: number; size: number; output: string }
+interface ReadCacheEntry { mtimeMs: number; size: number; output: string; bytes: number }
 const readCache = new Map<string, ReadCacheEntry>();
 const globCache = new Map<string, string>();
+let readCacheBytes = 0;
+let globCacheBytes = 0;
+
+function deleteReadCache(key: string): void {
+  const entry = readCache.get(key);
+  if (!entry) return;
+  readCacheBytes -= entry.bytes;
+  readCache.delete(key);
+}
+
+function rememberRead(key: string, entry: Omit<ReadCacheEntry, 'bytes'>): void {
+  const bytes = Buffer.byteLength(entry.output, 'utf8');
+  if (bytes > MAX_CACHED_READ_BYTES) return;
+  deleteReadCache(key);
+  readCache.set(key, { ...entry, bytes });
+  readCacheBytes += bytes;
+  while (readCache.size > MAX_READ_CACHE_ENTRIES || readCacheBytes > MAX_READ_CACHE_BYTES) {
+    const oldest = readCache.keys().next().value;
+    if (oldest === undefined) break;
+    deleteReadCache(oldest);
+  }
+}
+
+function deleteGlobCache(key: string): void {
+  const output = globCache.get(key);
+  if (output === undefined) return;
+  globCacheBytes -= Buffer.byteLength(output, 'utf8');
+  globCache.delete(key);
+}
+
+function rememberGlob(key: string, output: string): void {
+  const bytes = Buffer.byteLength(output, 'utf8');
+  if (bytes > MAX_GLOB_CACHE_BYTES) return;
+  deleteGlobCache(key);
+  globCache.set(key, output);
+  globCacheBytes += bytes;
+  while (globCache.size > MAX_GLOB_CACHE_ENTRIES || globCacheBytes > MAX_GLOB_CACHE_BYTES) {
+    const oldest = globCache.keys().next().value;
+    if (oldest === undefined) break;
+    deleteGlobCache(oldest);
+  }
+}
 
 /** Invalidate workspace observations after a command or approved file change. */
 export function invalidateToolCache(projectRoot: string): void {
-	const prefix = projectRoot + '\0';
-	for (const key of readCache.keys()) if (key.startsWith(prefix)) readCache.delete(key);
-	for (const key of globCache.keys()) if (key.startsWith(prefix)) globCache.delete(key);
+  const prefix = projectRoot + '\0';
+  for (const key of readCache.keys()) if (key.startsWith(prefix)) deleteReadCache(key);
+  for (const key of globCache.keys()) if (key.startsWith(prefix)) deleteGlobCache(key);
 }
 
 /** Model-facing aliases for argument names (Claude-style tools use file_path, old_str, ...). */
@@ -329,14 +376,17 @@ async function toolFileRead(args: Record<string, unknown>, projectRoot: string):
 			const cacheKey = `${projectRoot}\0${fullPath}\0${offset}\0${limit}`;
 			const cached = readCache.get(cacheKey);
 			if (cached && cached.mtimeMs === statResult.mtimeMs && cached.size === statResult.size) {
+				readCache.delete(cacheKey);
+				readCache.set(cacheKey, cached);
 				return { id: '', name: 'file:read', success: true, output: cached.output, durationMs: 0 };
 			}
+			if (cached) deleteReadCache(cacheKey);
 			const content = await readFileAsync(fullPath, 'utf-8');
 			const lines = content.split('\n');
 			const sliced = lines.slice(offset, limit > 0 ? offset + limit : undefined);
 			const summary = limit > 0 ? '[Showing lines ' + (offset + 1) + '-' + (offset + sliced.length) + ' of ' + lines.length + ']' : '';
 			const output = (summary ? summary + '\n' : '') + sliced.join('\n');
-			readCache.set(cacheKey, { mtimeMs: statResult.mtimeMs, size: statResult.size, output });
+			rememberRead(cacheKey, { mtimeMs: statResult.mtimeMs, size: statResult.size, output });
 			return { id: '', name: 'file:read', success: true, output, durationMs: 0 };
 	} catch (err) {
 		return { id: '', name: 'file:read', success: false, error: 'Cannot read ' + path + ': ' + (err instanceof Error ? err.message : String(err)), durationMs: 0 };
@@ -475,7 +525,11 @@ async function toolFileGlob(args: Record<string, unknown>, projectRoot: string):
 	try {
 		const cacheKey = `${projectRoot}\0${fullCwd}\0${globPattern}`;
 		const cached = globCache.get(cacheKey);
-		if (cached !== undefined) return { id: '', name: 'file:glob', success: true, output: cached, durationMs: 0 };
+		if (cached !== undefined) {
+			globCache.delete(cacheKey);
+			globCache.set(cacheKey, cached);
+			return { id: '', name: 'file:glob', success: true, output: cached, durationMs: 0 };
+		}
 		const files = await globPromise(globPattern, {
 			cwd: fullCwd,
 			absolute: false,
@@ -485,7 +539,7 @@ async function toolFileGlob(args: Record<string, unknown>, projectRoot: string):
 		const shown = files.slice(0, MAX_GLOB_RESULTS).map((file) => file.replace(/\\/g, '/'));
 		const suffix = files.length > shown.length ? `\n(${files.length - shown.length} more files not shown; narrow the pattern)` : '';
 		const output = shown.length > 0 ? shown.join('\n') + suffix : '(no files matched)';
-		globCache.set(cacheKey, output);
+		rememberGlob(cacheKey, output);
 		return { id: '', name: 'file:glob', success: true, output, durationMs: 0 };
 	} catch (err) {
 		return { id: '', name: 'file:glob', success: false, error: 'glob error: ' + (err instanceof Error ? err.message : String(err)), durationMs: 0 };
