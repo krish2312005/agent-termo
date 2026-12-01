@@ -227,18 +227,19 @@ describe("Agit Git-native history", () => {
     expect(listAgitTree(root, commit!.hash)).toContain("README.md");
   });
 
-  it("refuses to create an automatic branch over uncommitted developer changes", () => {
+  it("continues in the shared workspace without changing uncommitted developer work", () => {
     const { root, initial } = createRepository();
-    writeFileSync(join(root, "README.md"), "# Uncommitted developer work\n", "utf8");
+    const developerChanges = "# Uncommitted developer work\\n";
+    writeFileSync(join(root, "README.md"), developerChanges, "utf8");
 
     const result = beginAgitTask(root, "Implement feature", "session-dirty");
 
     expect(result.managed).toBe(false);
-    expect(result.blocked).toBe(true);
-    expect(result.reason).toContain("uncommitted changes");
+    expect(result.blocked).toBeUndefined();
+    expect(result.reason).toContain("shared workspace");
     expect(runGit(root, ["branch", "--show-current"])).toBe("main");
     expect(runGit(root, ["rev-parse", "HEAD"])).toBe(initial);
-    expect(readFileSync(join(root, "README.md"), "utf8")).toBe("# Uncommitted developer work\n");
+    expect(readFileSync(join(root, "README.md"), "utf8")).toBe(developerChanges);
   });
 
   it("compares file versions and checks out only when the current workspace is clean", async () => {
