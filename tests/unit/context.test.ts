@@ -85,8 +85,7 @@ describe('context budgeting and compaction', () => {
 
     expect(repairPendingToolCallResults(conversation)).toBe(1);
     expect(conversation[2]?.role).toBe('assistant');
-    expect(conversation[2]?.content).toContain('Recovered orphaned tool output');
-    expect(conversation[2]?.content).toContain('important source evidence');
+    expect(conversation[2]?.content).toBe('Tool: file:read\\nStatus: success\\nOutput: important source evidence');
     expect(repairPendingToolCallResults(conversation)).toBe(0);
   });
 
