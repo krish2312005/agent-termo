@@ -119,6 +119,7 @@ export function fromWireToolName(name: string): string {
 const RAW_CONTROL_TOKEN = /<\|(?:open|close|sep)\|>/;
 const REPEATED_CLOSING_MESSAGE = /<\|close\|>message<\|sep\|>/g;
 const DEGENERATE_REPEAT_THRESHOLD = 6;
+export const MAX_STREAM_OUTPUT_CHARACTERS = 1_000_000;
 
 /** Non-retryable failure for models that echo raw chat-template tokens as text. */
 export class MalformedModelOutputError extends Error {
@@ -128,6 +129,18 @@ export class MalformedModelOutputError extends Error {
 		super(message);
 		this.name = 'MalformedModelOutputError';
 	}
+}
+
+
+function addStreamOutputCharacters(current: number, added: number): number {
+	const total = current + added;
+	if (total > MAX_STREAM_OUTPUT_CHARACTERS) {
+		throw new MalformedModelOutputError(
+			'The model response exceeded Agent-Termo\\'s streaming safety limit of ' +
+			MAX_STREAM_OUTPUT_CHARACTERS.toLocaleString() + ' characters. The response was stopped to protect memory.',
+		);
+	}
+	return total;
 }
 
 export const MALFORMED_MODEL_OUTPUT_MESSAGE =
@@ -824,8 +837,8 @@ export class NimClient {
 				}
 				if (data.type === 'content_block_delta' && data.delta?.type === 'text_delta') {
 					const text = data.delta.text ?? '';
+					outputCharacters = addStreamOutputCharacters(outputCharacters, text.length);
 					content += text;
-					outputCharacters += text.length;
 					this.updateRequestOutputUsage(Math.ceil(outputCharacters / 4));
 					onChunk?.(text);
 				}
@@ -834,8 +847,8 @@ export class NimClient {
 					const call = calls.get(index);
 					if (call) {
 						const partialJson = data.delta.partial_json ?? '';
+						outputCharacters = addStreamOutputCharacters(outputCharacters, partialJson.length);
 						call.arguments += partialJson;
-						outputCharacters += partialJson.length;
 						this.updateRequestOutputUsage(Math.ceil(outputCharacters / 4));
 						let validJson = false;
 						try { JSON.parse(call.arguments); validJson = true; } catch { /* more fragments are arriving */ }
@@ -848,6 +861,9 @@ export class NimClient {
 				const { value, done } = await reader.read();
 				if (done) break;
 				buffer += decoder.decode(value, { stream: true });
+				if (buffer.length > MAX_STREAM_OUTPUT_CHARACTERS) {
+					throw new MalformedModelOutputError('The provider stream exceeded Agent-Termo\\'s buffered-event safety limit.');
+				}
 				let boundary = buffer.indexOf('\\n\\n');
 				while (boundary >= 0) {
 					const event = buffer.slice(0, boundary);
@@ -975,8 +991,8 @@ export class NimClient {
 				if (!delta) continue;
 				const rawContent = delta.content ?? '';
 				if (rawContent) {
+					outputCharacters = addStreamOutputCharacters(outputCharacters, rawContent.length);
 					rawChunks.push(rawContent);
-					outputCharacters += rawContent.length;
 					this.updateRequestOutputUsage(Math.ceil(outputCharacters / 4));
 					if (outputGuard.push(rawContent)) {
 						controller.abort();
@@ -992,8 +1008,8 @@ export class NimClient {
 						const current = toolCallSnapshots.get(index) ?? { name: '', arguments: '' };
 						current.name += toolCall.function?.name ?? '';
 						const argumentDelta = toolCall.function?.arguments ?? '';
+						outputCharacters = addStreamOutputCharacters(outputCharacters, argumentDelta.length);
 						current.arguments += argumentDelta;
-						outputCharacters += argumentDelta.length;
 						this.updateRequestOutputUsage(Math.ceil(outputCharacters / 4));
 						toolCallSnapshots.set(index, current);
 						let validJson = false;
