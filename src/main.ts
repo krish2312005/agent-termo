@@ -995,6 +995,8 @@ const DELEGATED_CONTEXT_RETENTION_TOKENS = 128_000;
  */
 interface DelegatedAgentSession {
 	id: string;
+	/** UUID used to persist full messages removed from the active context. */
+	archiveSessionId: string;
 	agentName: string;
 	task: string;
 	parentId: string;
@@ -1243,7 +1245,7 @@ async function runDelegatedTurn(session: DelegatedAgentSession, verificationText
 				result = await withEscapeCancellation(delegatedClient, () =>
 					completeWithContextRecovery(delegatedClient, delegatedMessages, delegatedClient.buildToolDefs(session.toolDefs), (chunk) => {
 						if (chunk) appendDelegatedTranscript(session, (agentId) => ({ type: 'assistant.delta', agentId, messageId, text: chunk, at: Date.now() }));
-					}, undefined, {}, DELEGATED_CONTEXT_RETENTION_TOKENS),
+					}, (messages) => appendSessionArchive(projectRoot, session.archiveSessionId, messages), {}, DELEGATED_CONTEXT_RETENTION_TOKENS),
 					shouldCancel,
 				);
 				appendDelegatedTranscript(session, (agentId) => ({ type: 'assistant.end', agentId, messageId, finalText: result.content, at: Date.now() }));
@@ -1258,7 +1260,7 @@ async function runDelegatedTurn(session: DelegatedAgentSession, verificationText
 				const fallback = await withEscapeCancellation(delegatedClient, () =>
 					completeWithContextRecovery(delegatedClient, delegatedMessages, undefined, (chunk) => {
 						if (chunk) appendDelegatedTranscript(session, (agentId) => ({ type: 'assistant.delta', agentId, messageId: fallbackMessageId, text: chunk, at: Date.now() }));
-					}, undefined, {}, DELEGATED_CONTEXT_RETENTION_TOKENS),
+					}, (messages) => appendSessionArchive(projectRoot, session.archiveSessionId, messages), {}, DELEGATED_CONTEXT_RETENTION_TOKENS),
 					shouldCancel,
 				);
 				appendDelegatedTranscript(session, (agentId) => ({ type: 'assistant.end', agentId, messageId: fallbackMessageId, finalText: fallback.content, at: Date.now() }));
@@ -1412,7 +1414,7 @@ async function runDelegatedTurn(session: DelegatedAgentSession, verificationText
 			id: session.toolCallId,
 			name: session.toolName,
 			success: true,
-			output: `[${session.agentName}]\n${output}\n\nWork report: ${session.workReportPath}\nActivity log: ${activityPath}`,
+			output: `[${session.agentName}]\n${output}\n\nWork report: ${session.workReportPath}\nActivity log: ${activityPath}\nConversation archive: .agent-termo/sessions/${session.archiveSessionId}.archive.jsonl`,
 			durationMs: Date.now() - started,
 		};
 	} catch (error) {
@@ -1542,6 +1544,7 @@ async function runDelegatedAgent(
 	const delegatedToolDefs = filterAgentTools(agent, [...TOOL_DEFINITIONS, ...getMcpToolDefinitions()]);
 	const session: DelegatedAgentSession = {
 		id: subId,
+		archiveSessionId: crypto.randomUUID(),
 		agentName: agent.name,
 		task,
 		parentId: MAIN_AGENT_ID,
