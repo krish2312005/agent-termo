@@ -1,5 +1,5 @@
 import type { ScrollBoxRenderable } from "@opentui/core";
-import { For, Show, createEffect } from "solid-js";
+import { For, Show, createEffect, untrack } from "solid-js";
 import type { OmniaRun, OmniaStatus } from "../runtime/omnia/types.js";
 import { MAX_OMNIA_REPAIR_ATTEMPTS } from "../runtime/omnia/index.js";
 import { ROLES } from "./theme.js";
@@ -163,11 +163,16 @@ function Stat(props: { label: string; value: string }) {
     </box>
   );
 }
+export function isOmniaScrollAtBottom(scrollTop: number, viewportHeight: number, scrollHeight: number): boolean {
+  return scrollTop + viewportHeight >= scrollHeight - 2;
+}
+
 export interface OmniaDashboardViewProps {
   run: OmniaRun;
   width: number;
   selected: number;
   activity: OmniaActivityEntry[];
+  onScrollStateChange?: (atBottom: boolean) => void;
 }
 export function OmniaDashboardView(props: OmniaDashboardViewProps) {
   const stats = () => getOmniaDashboardStats(props.run);
@@ -181,14 +186,42 @@ export function OmniaDashboardView(props: OmniaDashboardViewProps) {
   const maxText = () => Math.max(12, props.width - 26);
   const selectedIndex = (index: number) => props.selected === index;
   let listScrollbox: ScrollBoxRenderable | undefined;
+  let followsLatest = true;
+  const reportScrollPosition = (): void => {
+    const element = listScrollbox;
+    if (!element) return;
+    followsLatest = isOmniaScrollAtBottom(element.scrollTop, element.viewport.height, element.scrollHeight);
+    props.onScrollStateChange?.(followsLatest);
+  };
+  const scrollToSelection = (): void => {
+    const element = listScrollbox;
+    if (!element) return;
+    const run = untrack(() => props.run);
+    const currentActivity = untrack(() => activity());
+    const selected = props.selected;
+    const lastItem = getOmniaDashboardItemCount(run, currentActivity.length) - 1;
+    if (currentActivity.length > 0 && selected >= lastItem) element.scrollTo(Infinity);
+    else element.scrollTo(getOmniaDashboardScrollOffset(run, selected, currentActivity, props.width));
+  };
+
+  // Selection changes (including Up/Down and End) deliberately move the list.
+  createEffect(() => {
+    props.selected;
+    props.width;
+    scrollToSelection();
+  });
+
+  // Run/evidence/activity changes follow the tail only while the user has not
+  // manually scrolled away from it. Replacing the run object alone never resets
+  // the user's current scroll position.
   createEffect(() => {
     const run = props.run;
-    const selected = props.selected;
     const currentActivity = activity();
-    if (!listScrollbox) return;
+    const selected = props.selected;
+    const element = listScrollbox;
+    if (!element || !followsLatest) return;
     const lastItem = getOmniaDashboardItemCount(run, currentActivity.length) - 1;
-    if (currentActivity.length > 0 && selected >= lastItem) listScrollbox.scrollTo(Infinity);
-    else listScrollbox.scrollTo(getOmniaDashboardScrollOffset(run, selected, currentActivity, props.width));
+    if (currentActivity.length > 0 && selected >= lastItem) element.scrollTo(Infinity);
   });
   return (
     <box width="100%" flexDirection="column" flexGrow={1} flexBasis={0} flexShrink={1} minWidth={0} minHeight={0} gap={1} paddingX={1} backgroundColor={ROLES.pageBackground}>
@@ -213,7 +246,14 @@ export function OmniaDashboardView(props: OmniaDashboardViewProps) {
       <scrollbox
         ref={(element) => {
           listScrollbox = element;
-          element.scrollTo(getOmniaDashboardScrollOffset(props.run, props.selected, activity(), props.width));
+          element.verticalScrollBar.onChange = reportScrollPosition;
+          element.content.onSizeChange = () => {
+            if (followsLatest) element.scrollTo(Infinity);
+          };
+          element.afterLayout(() => {
+            scrollToSelection();
+            reportScrollPosition();
+          });
         }}
         width="100%"
         flexGrow={1}
