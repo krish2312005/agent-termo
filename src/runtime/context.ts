@@ -173,7 +173,7 @@ export function repairPendingToolCallResults(messages: ConversationMessage[]): n
   for (const message of messages) {
     if (message.role !== 'tool' || pairedResults.has(message)) continue;
     message.role = 'assistant';
-    message.content = '[Recovered orphaned tool output from an earlier interrupted or compacted turn.]\\n\\n' + message.content;
+    message.content = '[Recovered orphaned tool output from an earlier interrupted or compacted turn.]\n\n' + message.content;
     repairedCount++;
   }
   return repairedCount;
