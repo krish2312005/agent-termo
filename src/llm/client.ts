@@ -855,12 +855,12 @@ export class NimClient {
 				if (buffer.length > MAX_STREAM_OUTPUT_CHARACTERS) {
 					throw new MalformedModelOutputError('The provider stream exceeded Agent-Termo\'s buffered-event safety limit.');
 				}
-				let boundary = buffer.indexOf('\\n\\n');
+				let boundary = buffer.indexOf('\n\n');
 				while (boundary >= 0) {
 					const event = buffer.slice(0, boundary);
 					buffer = buffer.slice(boundary + 2);
 					if (event.trim()) processEvent(event);
-					boundary = buffer.indexOf('\\n\\n');
+					boundary = buffer.indexOf('\n\n');
 				}
 			}
 			buffer += decoder.decode();
