@@ -205,7 +205,9 @@ export function OmniaDashboardView(props: OmniaDashboardViewProps) {
     const currentActivity = untrack(() => activity());
     const selected = props.selected;
     const lastItem = getOmniaDashboardItemCount(run, currentActivity.length) - 1;
-    if (currentActivity.length > 0 && selected >= lastItem) element.scrollTo(Infinity);
+    followsLatest = selected >= lastItem;
+    props.onScrollStateChange?.(followsLatest);
+    if (followsLatest) element.scrollTo(Infinity);
     else element.scrollTo(getOmniaDashboardScrollOffset(run, selected, currentActivity, props.width));
   };
 
@@ -226,7 +228,7 @@ export function OmniaDashboardView(props: OmniaDashboardViewProps) {
     const element = listScrollbox;
     if (!element || !followsLatest) return;
     const lastItem = getOmniaDashboardItemCount(run, currentActivity.length) - 1;
-    if (currentActivity.length > 0 && selected >= lastItem) element.scrollTo(Infinity);
+    if (selected >= lastItem) element.scrollTo(Infinity);
   });
   return (
     <box width="100%" flexDirection="column" flexGrow={1} flexBasis={0} flexShrink={1} minWidth={0} minHeight={0} gap={1} paddingX={1} backgroundColor={ROLES.pageBackground}>
