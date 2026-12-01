@@ -125,7 +125,7 @@ function addStreamOutputCharacters(current: number, added: number): number {
 	const total = current + added;
 	if (total > MAX_STREAM_OUTPUT_CHARACTERS) {
 		throw new MalformedModelOutputError(
-			'The model response exceeded Agent-Termo\\'s streaming safety limit of ' +
+			'The model response exceeded Agent-Termo\'s streaming safety limit of ' +
 			MAX_STREAM_OUTPUT_CHARACTERS.toLocaleString() + ' characters. The response was stopped to protect memory.',
 		);
 	}
@@ -192,11 +192,11 @@ export class DegenerateModelOutputStreamGuard {
 		}
 
 		let offset = 0;
-		let newline = chunk.indexOf('\\n', offset);
+		let newline = chunk.indexOf('\n', offset);
 		while (newline >= 0) {
 			this.appendLinePart(chunk.slice(offset, newline), true);
 			offset = newline + 1;
-			newline = chunk.indexOf('\\n', offset);
+			newline = chunk.indexOf('\n', offset);
 		}
 		this.appendLinePart(chunk.slice(offset), false);
 		return this.detected;
@@ -205,7 +205,7 @@ export class DegenerateModelOutputStreamGuard {
 	finish(): boolean {
 		if (!this.detected && (this.hasLineContent || this.pendingCarriageReturn)) {
 			if (this.pendingCarriageReturn) {
-				this.currentLineHash.update('\\r');
+				this.currentLineHash.update('\r');
 				this.hasLineContent = true;
 				this.pendingCarriageReturn = false;
 			}
@@ -217,13 +217,13 @@ export class DegenerateModelOutputStreamGuard {
 	private appendLinePart(part: string, endsLine: boolean): void {
 		if (this.pendingCarriageReturn) {
 			if (part.length > 0) {
-				this.currentLineHash.update('\\r');
+				this.currentLineHash.update('\r');
 				this.hasLineContent = true;
 			}
 			if (part.length > 0 || endsLine) this.pendingCarriageReturn = false;
 		}
 		let value = part;
-		if (value.endsWith('\\r')) {
+		if (value.endsWith('\r')) {
 			value = value.slice(0, -1);
 			this.pendingCarriageReturn = true;
 		}
@@ -853,7 +853,7 @@ export class NimClient {
 				if (done) break;
 				buffer += decoder.decode(value, { stream: true });
 				if (buffer.length > MAX_STREAM_OUTPUT_CHARACTERS) {
-					throw new MalformedModelOutputError('The provider stream exceeded Agent-Termo\\'s buffered-event safety limit.');
+					throw new MalformedModelOutputError('The provider stream exceeded Agent-Termo\'s buffered-event safety limit.');
 				}
 				let boundary = buffer.indexOf('\\n\\n');
 				while (boundary >= 0) {
