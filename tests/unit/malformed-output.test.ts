@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	DegenerateModelOutputStreamGuard,
 	MalformedModelOutputError,
 	MALFORMED_MODEL_OUTPUT_MESSAGE,
 	NimClient,
@@ -73,6 +74,24 @@ describe('isDegenerateModelOutput', () => {
 	it('detects repeated <|close|>message<|sep|> with no line breaks', () => {
 		const inline = '<|open|>argument<|sep|>' + '<|close|>message<|sep|>'.repeat(6);
 		expect(isDegenerateModelOutput(inline)).toBe(true);
+	});
+
+	it('detects repeated control-token lines when streamed one character at a time', () => {
+		const guard = new DegenerateModelOutputStreamGuard();
+		const payload = Array.from({ length: 6 }, () => '<|open|>loop<|sep|>').join('\\n');
+		let detected = false;
+		for (const character of payload) detected = guard.push(character) || detected;
+		expect(detected || guard.finish()).toBe(true);
+	});
+
+	it('detects repeated close markers split across arbitrary chunk boundaries', () => {
+		const guard = new DegenerateModelOutputStreamGuard();
+		const payload = '<|open|>argument<|sep|>' + '<|close|>message<|sep|>'.repeat(6);
+		let detected = false;
+		for (let index = 0; index < payload.length; index += 3) {
+			detected = guard.push(payload.slice(index, index + 3)) || detected;
+		}
+		expect(detected || guard.finish()).toBe(true);
 	});
 
 	it('detects the user-reported sample once its close/message line repeats 6 times', () => {
