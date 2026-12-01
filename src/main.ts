@@ -66,6 +66,7 @@ import {
 	getSubAgent,
 	listSubAgents,
 	resumeSubAgent,
+	removeSubAgentActivity,
 	setSubAgentActivity,
 	setSubAgentQueued,
 	setSubAgentUsage,
@@ -972,6 +973,7 @@ async function executeToolWithReview(
 }
 
 const DELEGATED_TIME_BUDGET_MS = 10 * 60 * 1000;
+const MAX_RETAINED_DELEGATED_SESSIONS = 4;
 
 /**
  * Persistent record of one delegated agent. The same session (client, messages,
@@ -1000,6 +1002,7 @@ interface DelegatedAgentSession {
 	disposed: boolean;
 	startedAt: number;
 	lastTurnEndedAt?: number;
+	disposeWorkspaceHandle?: () => void;
 	/** Namespaces tool-call ids so follow-up turns cannot collide. */
 	turnSeq: number;
 	/** Detached from the parent for follow-ups; never mutated by them. */
@@ -1014,6 +1017,25 @@ interface DelegatedAgentSession {
 }
 
 const delegatedSessions = new Map<string, DelegatedAgentSession>();
+
+/** Release old completed sessions while keeping the recent agents available for follow-ups. */
+function pruneDelegatedSessions(): void {
+	if (delegatedSessions.size <= MAX_RETAINED_DELEGATED_SESSIONS) return;
+	const selectedAgentId = getSelectedAgentId();
+	const candidates = [...delegatedSessions.values()]
+		.filter((session) => !session.running && session.queue.length === 0 && session.id !== selectedAgentId)
+		.sort((left, right) => (left.lastTurnEndedAt ?? left.startedAt) - (right.lastTurnEndedAt ?? right.startedAt));
+
+	while (delegatedSessions.size > MAX_RETAINED_DELEGATED_SESSIONS && candidates.length > 0) {
+		const session = candidates.shift()!;
+		session.disposed = true;
+		session.client.cancelCurrentRequest();
+		session.disposeWorkspaceHandle?.();
+		delegatedSessions.delete(session.id);
+		agentTranscripts.clearAgent(session.id);
+		removeSubAgentActivity(session.id);
+	}
+}
 
 /** Never write into a transcript after /clear disposed the session. */
 function appendDelegatedTranscript(session: DelegatedAgentSession, event: (agentId: string) => AgentTranscriptEvent): void {
@@ -1376,8 +1398,15 @@ async function runDelegatedTurn(session: DelegatedAgentSession, verificationText
 		session.lastTurnEndedAt = Date.now();
 		// The initial turn lets its ToolResult reach the parent before any queued
 		// follow-up starts; later turns drain immediately.
-		if (session.turnSeq === 1) setTimeout(() => drainDelegatedQueue(session), 0);
-		else drainDelegatedQueue(session);
+		if (session.turnSeq === 1) {
+			setTimeout(() => {
+				drainDelegatedQueue(session);
+				pruneDelegatedSessions();
+			}, 0);
+		} else {
+			drainDelegatedQueue(session);
+			pruneDelegatedSessions();
+		}
 	}
 }
 
@@ -1486,7 +1515,7 @@ async function runDelegatedAgent(
 		workReportPath,
 	};
 	delegatedSessions.set(subId, session);
-	agentWorkspace.registerHandle({
+	session.disposeWorkspaceHandle = agentWorkspace.registerHandle({
 		id: subId,
 		kind: 'subagent',
 		status: () => workspaceStatusOf(getSubAgent(subId)?.status ?? 'cancelled'),
@@ -1506,6 +1535,7 @@ function disposeDelegatedSessions(): void {
 		session.disposed = true;
 		session.queue.length = 0;
 		session.client.cancelCurrentRequest();
+		session.disposeWorkspaceHandle?.();
 	}
 	delegatedSessions.clear();
 }
