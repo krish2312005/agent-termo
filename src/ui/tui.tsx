@@ -17,12 +17,13 @@ import { For, Index, Show, createEffect, createMemo, createSignal, onCleanup, ty
 import { createInterface } from "node:readline";
 import packageJson from "../../package.json" with { type: "json" };
 import { copySelectedText } from "./selection-copy.js";
+import { appendBoundedUiEntries, appendBoundedUiEntryDelta } from "./transcript-buffer.js";
 import { sanitizeDisplayLine, sanitizeDisplayText } from "./display-text.js";
 import { GIT_GRAPH_COLORS, ROLES } from "./theme.js";
 import type { GitBranchInfo, GitDashboardData, GitGraphRow, GitHubSummary } from "../runtime/git-graph.js";
 import { getGitDashboardItemCount, GitDashboardView, isDashboardEnterKey, type GitDashboardFeedback, type GitDashboardTab } from "./git-dashboard.js";
-import { OmniaDashboardView, getOmniaDashboardItemCount, groupOmniaActivityEntries, shouldReopenOmniaDashboard } from "./omnia-dashboard.js";
-import { formatOmniaReport, loadOmniaRun } from "../runtime/omnia/index.js";
+import { OmniaDashboardView, getOmniaDashboardItemCount, getOmniaSelectionAfterActivity, groupOmniaActivityEntries, shouldReopenOmniaDashboard } from "./omnia-dashboard.js";
+import { formatOmniaReport, loadOmniaRun, subscribeOmniaRun } from "../runtime/omnia/index.js";
 import type { OmniaRun } from "../runtime/omnia/types.js";
 import type { PermissionMode } from "../types/index.js";
 import { MAIN_AGENT_ID, listSubAgents } from "../runtime/subagents.js";
@@ -136,23 +137,37 @@ const [omniaDashboardVisible, setOmniaDashboardVisible] = createSignal(false);
 let omniaReturnFocusMode: "composer" | "navigator" = "composer";
 let omniaReturnInputActive = true;
 
+let unsubscribeOmniaRun: (() => void) | null = null;
+let omniaDashboardFollowLatest = true;
+
+function unsubscribeFromOmniaRun(): void {
+  unsubscribeOmniaRun?.();
+  unsubscribeOmniaRun = null;
+}
+
+function applyOmniaDashboardRun(latest: OmniaRun): void {
+  const current = omniaDashboardState();
+  if (!current || current.runId !== latest.id) return;
+  const max = Math.max(0, getOmniaDashboardItemCount(latest, groupOmniaActivityEntries(entries()).length) - 1);
+  setOmniaDashboardState((state) => state
+    ? { ...state, run: latest, selected: getOmniaSelectionAfterActivity(state.selected, max, omniaDashboardFollowLatest) }
+    : state);
+  if (["completed", "completed_with_warnings", "blocked", "failed", "cancelled"].includes(latest.status)) {
+    unsubscribeFromOmniaRun();
+  }
+}
+
+function subscribeToOmniaRun(projectRoot: string, runId: string): void {
+  unsubscribeFromOmniaRun();
+  unsubscribeOmniaRun = subscribeOmniaRun(projectRoot, runId, applyOmniaDashboardRun);
+}
+
+/** Manual refresh remains available with R; normal live updates are event-driven. */
 function refreshOmniaDashboardRun(): void {
   const current = omniaDashboardState();
   if (!current) return;
   const latest = loadOmniaRun(current.projectRoot, current.runId);
-  if (!latest) return;
-  setOmniaDashboardState((state) => state ? { ...state, run: latest } : state);
-  if (["completed", "completed_with_warnings", "blocked", "failed", "cancelled"].includes(latest.status) && omniaDashboardTicker) {
-    clearInterval(omniaDashboardTicker);
-    omniaDashboardTicker = null;
-  }
-}
-
-function ensureOmniaDashboardTicker(): void {
-  if (omniaDashboardTicker) return;
-  const run = omniaDashboardState()?.run;
-  if (run && ["completed", "completed_with_warnings", "blocked", "failed", "cancelled"].includes(run.status)) return;
-  omniaDashboardTicker = setInterval(refreshOmniaDashboardRun, 750);
+  if (latest) applyOmniaDashboardRun(latest);
 }
 
 export function isOmniaDashboardVisible(): boolean {
@@ -174,11 +189,12 @@ export function openOmniaDashboard(projectRoot: string, runId: string): void {
     omniaReturnInputActive = inputActive();
   }
   if (gitDashboardState()) closeGitDashboard();
+  omniaDashboardFollowLatest = true;
   setOmniaDashboardState({ projectRoot, runId, run, selected: Math.max(0, getOmniaDashboardItemCount(run, groupOmniaActivityEntries(entries()).length) - 1) });
   setOmniaDashboardVisible(true);
   setInputActive(false);
   textarea?.blur();
-  ensureOmniaDashboardTicker();
+  subscribeToOmniaRun(projectRoot, runId);
 }
 
 export function reopenOmniaDashboard(): boolean {
@@ -191,6 +207,7 @@ export function reopenOmniaDashboard(): boolean {
     omniaReturnInputActive = inputActive();
   }
   if (gitDashboardState()) closeGitDashboard();
+  omniaDashboardFollowLatest = true;
   setOmniaDashboardState({
     ...current,
     run: latest,
@@ -199,13 +216,14 @@ export function reopenOmniaDashboard(): boolean {
   setOmniaDashboardVisible(true);
   setInputActive(false);
   textarea?.blur();
-  ensureOmniaDashboardTicker();
+  subscribeToOmniaRun(current.projectRoot, current.runId);
   return true;
 }
 
 export function closeOmniaDashboard(): void {
   if (!omniaDashboardVisible()) return;
-  // Dismiss only the view. Keep the run, live activity and refresh subscription alive.
+  // Dismiss the view and unsubscribe; reopening performs one fresh read.
+  unsubscribeFromOmniaRun();
   setOmniaDashboardVisible(false);
   setFocusMode(omniaReturnFocusMode);
   setInputActive(omniaReturnInputActive);
@@ -258,7 +276,6 @@ const scrollPositions = new Map<string, number>();
 const atBottomByAgent = new Map<string, boolean>();
 let scrollbox: ScrollBoxRenderable | undefined;
 let liveTicker: ReturnType<typeof setInterval> | null = null;
-let omniaDashboardTicker: ReturnType<typeof setInterval> | null = null;
 let leaderTimer: ReturnType<typeof setTimeout> | null = null;
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 let statusTimer: ReturnType<typeof setTimeout> | null = null;
@@ -597,10 +614,24 @@ function addEntry(content: string, kind: UiKind): void {
     if (clean) process.stdout.write(clean.endsWith("\n") ? clean : clean + "\n");
     return;
   }
-  setEntries((current) => [...current, { id: nextId++, kind, content: clean }]);
+  setEntries((current) => appendBoundedUiEntries(current, [{ id: nextId++, kind, content: clean }]));
 }
 
 let activeStreamId: number | null = null;
+let pendingAssistantDelta = "";
+let assistantDeltaTimer: ReturnType<typeof setTimeout> | null = null;
+
+function flushAssistantDelta(): void {
+  if (assistantDeltaTimer) clearTimeout(assistantDeltaTimer);
+  assistantDeltaTimer = null;
+  const delta = pendingAssistantDelta;
+  pendingAssistantDelta = "";
+  if (!delta || activeStreamId === null || !renderer) return;
+  const id = activeStreamId;
+  setEntries((current) => appendBoundedUiEntryDelta(current, id, delta));
+}
+
+
 export function appendLog(content: string, kind: UiKind = "info"): void {
   addEntry(content, kind);
 }
@@ -622,18 +653,22 @@ export function appendGitGraphRows(rows: GitGraphRow[]): void {
     }
     return;
   }
-  setEntries((current) => [
-    ...current,
-    ...cleanRows.map((gitGraph) => ({ id: nextId++, kind: "git-graph" as const, content: "", gitGraph })),
-  ]);
+  const additions = cleanRows.map((gitGraph) => ({ id: nextId++, kind: "git-graph" as const, content: "", gitGraph }));
+  setEntries((current) => appendBoundedUiEntries(current, additions));
 }
 export function clearLog(): void {
+  if (assistantDeltaTimer) clearTimeout(assistantDeltaTimer);
+  assistantDeltaTimer = null;
+  pendingAssistantDelta = "";
   setEntries([]);
   activeStreamId = null;
 }
 export function beginAssistantStream(): void {
+  flushAssistantDelta();
   activeStreamId = nextId++;
-  if (renderer) setEntries((current) => [...current, { id: activeStreamId!, kind: "markdown", content: "", streaming: true }]);
+  if (renderer) {
+    setEntries((current) => appendBoundedUiEntries(current, [{ id: activeStreamId!, kind: "markdown", content: "", streaming: true }]));
+  }
 }
 export function appendAssistantDelta(content: string): void {
   if (!content) return;
@@ -642,10 +677,15 @@ export function appendAssistantDelta(content: string): void {
     return;
   }
   if (activeStreamId === null) beginAssistantStream();
-  const id = activeStreamId;
-  setEntries((current) => current.map((entry) => entry.id === id ? { ...entry, content: entry.content + content } : entry));
+  pendingAssistantDelta += content;
+  if (pendingAssistantDelta.length >= 8_192) {
+    flushAssistantDelta();
+  } else if (!assistantDeltaTimer) {
+    assistantDeltaTimer = setTimeout(flushAssistantDelta, 33);
+  }
 }
 export function finishAssistantStream(): void {
+  flushAssistantDelta();
   if (activeStreamId !== null) {
     const id = activeStreamId;
     setEntries((current) => current.map((entry) => entry.id === id ? { ...entry, streaming: false } : entry));
@@ -833,25 +873,46 @@ function App() {
     for (const id of [...drafts.keys()]) {
       if (!present.has(id)) drafts.delete(id);
     }
+    for (const id of scrollPositions.keys()) {
+      if (!present.has(id)) scrollPositions.delete(id);
+    }
+    for (const id of atBottomByAgent.keys()) {
+      if (!present.has(id)) atBottomByAgent.delete(id);
+    }
     syncLiveTicker(nodes);
   });
   onCleanup(offWorkspace);
 
   // Only the selected agent's transcript may force a re-render or move the
   // scrollbox; hidden agents keep streaming into the store untouched.
-  const offTranscript = agentTranscripts.subscribe((agentId) => {
-    if (agentId !== getSelectedAgentId()) return;
+  let pendingTranscriptAgentId: string | null = null;
+  let transcriptRenderTimer: ReturnType<typeof setTimeout> | null = null;
+  const flushTranscriptRender = (): void => {
+    transcriptRenderTimer = null;
+    const agentId = pendingTranscriptAgentId;
+    pendingTranscriptAgentId = null;
+    if (!agentId || agentId !== getSelectedAgentId()) return;
     setTranscriptRevision((revision) => revision + 1);
     if (atBottomByAgent.get(agentId) === true && scrollbox) scrollbox.scrollTo(Infinity);
+  };
+  const offTranscript = agentTranscripts.subscribe((agentId) => {
+    if (agentId !== getSelectedAgentId()) return;
+    pendingTranscriptAgentId = agentId;
+    if (!transcriptRenderTimer) transcriptRenderTimer = setTimeout(flushTranscriptRender, 33);
   });
-  onCleanup(offTranscript);
+  onCleanup(() => {
+    offTranscript();
+    if (transcriptRenderTimer) clearTimeout(transcriptRenderTimer);
+  });
 
   setSelectedAgentIdSignal(getSelectedAgentId());
   syncLiveTicker(currentNodes());
   onCleanup(() => {
     if (liveTicker) clearInterval(liveTicker);
-    if (omniaDashboardTicker) clearInterval(omniaDashboardTicker);
-    omniaDashboardTicker = null;
+    if (assistantDeltaTimer) clearTimeout(assistantDeltaTimer);
+    assistantDeltaTimer = null;
+    pendingAssistantDelta = "";
+    unsubscribeFromOmniaRun();
     if (leaderTimer) clearTimeout(leaderTimer);
     if (noticeTimer) clearTimeout(noticeTimer);
     if (statusTimer) clearTimeout(statusTimer);
@@ -880,10 +941,12 @@ function App() {
       lastOmniaActivityCount = currentEntries.length;
       return;
     }
-    const previousMax = getOmniaDashboardItemCount(current.run, groupOmniaActivityEntries(currentEntries.slice(0, lastOmniaActivityCount)).length) - 1;
-    const nextMax = getOmniaDashboardItemCount(current.run, groupOmniaActivityEntries(currentEntries).length) - 1;
-    if (currentEntries.length !== lastOmniaActivityCount && current.selected >= previousMax) {
-      setOmniaDashboardState((state) => state ? { ...state, selected: nextMax } : state);
+    if (currentEntries.length !== lastOmniaActivityCount) {
+      const activityCount = groupOmniaActivityEntries(currentEntries).length;
+      const nextMax = getOmniaDashboardItemCount(current.run, activityCount) - 1;
+      setOmniaDashboardState((state) => state
+        ? { ...state, selected: getOmniaSelectionAfterActivity(state.selected, nextMax, omniaDashboardFollowLatest) }
+        : state);
     }
     lastOmniaActivityCount = currentEntries.length;
   });
@@ -1148,8 +1211,7 @@ function App() {
           : omniaDashboard.selected + (name === "down" || name === "pagedown" ? step : name === "up" || name === "pageup" ? -step : 0);
         setOmniaDashboardState((current) => current ? { ...current, selected: Math.max(0, Math.min(max, next)) } : current);
       } else if (key.text?.toLowerCase() === "r") {
-        const latest = loadOmniaRun(omniaDashboard.projectRoot, omniaDashboard.runId);
-        if (latest) setOmniaDashboardState((current) => current ? { ...current, run: latest } : current);
+        refreshOmniaDashboardRun();
       }
       event.preventDefault();
       return;
@@ -1528,6 +1590,7 @@ function App() {
               width={terminalColumns()}
               selected={omniaDashboardState()!.selected}
               activity={entries()}
+              onScrollStateChange={(atBottom) => { omniaDashboardFollowLatest = atBottom; }}
             />
           }>
             <GitDashboardView

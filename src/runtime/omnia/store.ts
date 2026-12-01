@@ -26,6 +26,40 @@ const MAX_REQUIREMENTS = 12;
 const MAX_EVIDENCE = 500;
 const MAX_EVIDENCE_TEXT = 2_000;
 
+type OmniaRunListener = (run: OmniaRun) => void;
+const runListeners = new Map<string, Set<OmniaRunListener>>();
+
+function runListenerKey(projectRoot: string, id: string): string {
+  return resolve(projectRoot) + "\0" + id;
+}
+
+/** Subscribe to in-process updates for one persisted run; no polling or disk reload is needed. */
+export function subscribeOmniaRun(projectRoot: string, id: string, listener: OmniaRunListener): () => void {
+  const key = runListenerKey(projectRoot, id);
+  let listeners = runListeners.get(key);
+  if (!listeners) {
+    listeners = new Set();
+    runListeners.set(key, listeners);
+  }
+  listeners.add(listener);
+  return () => {
+    listeners?.delete(listener);
+    if (listeners?.size === 0) runListeners.delete(key);
+  };
+}
+
+function notifyOmniaRun(projectRoot: string, run: OmniaRun): void {
+  const listeners = runListeners.get(runListenerKey(projectRoot, run.id));
+  if (!listeners) return;
+  for (const listener of [...listeners]) {
+    try {
+      listener(run);
+    } catch {
+      // Dashboard failures must never affect the run lifecycle.
+    }
+  }
+}
+
 const TRANSITIONS: Record<OmniaStatus, readonly OmniaStatus[]> = {
   queued: ["executing", "failed", "cancelled"],
   executing: ["verifying", "blocked", "failed", "cancelled"],
@@ -188,6 +222,7 @@ function persistRun(projectRoot: string, run: OmniaRun): void {
     mode: 0o600,
   });
   renameSync(temporaryPath, path);
+  notifyOmniaRun(projectRoot, run);
 }
 
 export function createOmniaRun(projectRoot: string, goalInput: string): OmniaRun {

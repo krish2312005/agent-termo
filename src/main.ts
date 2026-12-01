@@ -58,6 +58,7 @@ import { getGitCommitDetails, getGitFileDiff, getGitHubSummary, loadGitDashboard
 import { AgentEventHub } from './runtime/events.js';
 import { agentActivityReportPath, agentWorkReportPath, writeAgentActivityReport } from './runtime/agent-reports.js';
 import {
+	removeSubAgentActivity,
 	addSubAgentProgress,
 	approvalRequesterLabel,
 	beginSubAgentRun,
@@ -75,6 +76,7 @@ import {
 	MAIN_AGENT_ID,
 } from './runtime/subagents.js';
 import { agentTranscripts, summarizeToolArgs, type AgentTranscriptEvent } from './runtime/agent-transcript.js';
+import { getSelectedAgentId } from './runtime/agent-selection.js';
 import { workspaceStatusOf, type WorkspaceStatus } from './runtime/agent-tree.js';
 import {
 	MAX_QUEUED_MESSAGES_PER_AGENT,
@@ -84,7 +86,7 @@ import {
 	takeQueuedMainMessage,
 	type AgentMessageResult,
 } from './runtime/agent-workspace.js';
-import { getSelectedAgentId } from './runtime/agent-selection.js';
+
 import { installTerminalTitle, restoreTerminalTitle } from './ui/terminal-title.js';
 import {
 	printWelcome,
@@ -1011,14 +1013,76 @@ interface DelegatedAgentSession {
 	toolCallId: string;
 	toolName: string;
 	workReportPath: string;
+	disposeWorkspaceHandle?: () => void;
 }
 
 const delegatedSessions = new Map<string, DelegatedAgentSession>();
+const MAX_RETAINED_DELEGATED_SESSIONS = 8;
+const MAX_PARALLEL_DELEGATIONS = 2;
+type AssistantDeltaEvent = Extract<AgentTranscriptEvent, { type: 'assistant.delta' }>;
+const pendingDelegatedTranscriptDeltas = new Map<string, {
+  session: DelegatedAgentSession;
+  event: AssistantDeltaEvent;
+  text: string;
+  timer: ReturnType<typeof setTimeout>;
+}>();
+
+function flushDelegatedTranscriptDelta(agentId: string): void {
+  const pending = pendingDelegatedTranscriptDeltas.get(agentId);
+  if (!pending) return;
+  clearTimeout(pending.timer);
+  pendingDelegatedTranscriptDeltas.delete(agentId);
+  if (pending.session.disposed) return;
+  agentTranscripts.append({ ...pending.event, text: pending.text });
+}
+
+function clearDelegatedTranscriptDelta(agentId: string): void {
+  const pending = pendingDelegatedTranscriptDeltas.get(agentId);
+  if (!pending) return;
+  clearTimeout(pending.timer);
+  pendingDelegatedTranscriptDeltas.delete(agentId);
+}
+
+/** Release finished delegated sessions so long OMNIA runs cannot retain every client/history forever. */
+function pruneDelegatedSessions(): void {
+	if (delegatedSessions.size <= MAX_RETAINED_DELEGATED_SESSIONS) return;
+	const selectedId = getSelectedAgentId();
+	const candidates = [...delegatedSessions.values()]
+		.filter((session) => !session.running && session.queue.length === 0 && session.id !== selectedId)
+		.sort((a, b) => (a.lastTurnEndedAt ?? a.startedAt) - (b.lastTurnEndedAt ?? b.startedAt));
+
+	while (delegatedSessions.size > MAX_RETAINED_DELEGATED_SESSIONS && candidates.length > 0) {
+		const session = candidates.shift()!;
+		session.disposed = true;
+		clearDelegatedTranscriptDelta(session.id);
+		session.client.cancelCurrentRequest();
+		session.disposeWorkspaceHandle?.();
+		delegatedSessions.delete(session.id);
+		agentTranscripts.clearAgent(session.id);
+		removeSubAgentActivity(session.id);
+	}
+}
 
 /** Never write into a transcript after /clear disposed the session. */
 function appendDelegatedTranscript(session: DelegatedAgentSession, event: (agentId: string) => AgentTranscriptEvent): void {
 	if (session.disposed) return;
-	agentTranscripts.append(event(session.id));
+	const next = event(session.id);
+	if (next.type === 'assistant.delta') {
+		const pending = pendingDelegatedTranscriptDeltas.get(session.id);
+		if (pending && pending.event.messageId === next.messageId) {
+			pending.text += next.text;
+			pending.event = next;
+			if (pending.text.length >= 8_192) flushDelegatedTranscriptDelta(session.id);
+			return;
+		}
+		flushDelegatedTranscriptDelta(session.id);
+		const timer = setTimeout(() => flushDelegatedTranscriptDelta(session.id), 33);
+		pendingDelegatedTranscriptDeltas.set(session.id, { session, event: next, text: next.text, timer });
+		return;
+	}
+	// Preserve event order: all buffered text is committed before tool/status/end events.
+	flushDelegatedTranscriptDelta(session.id);
+	agentTranscripts.append(next);
 }
 
 function appendDelegatedStatus(session: DelegatedAgentSession, status: WorkspaceStatus, detail?: string): void {
@@ -1378,8 +1442,12 @@ async function runDelegatedTurn(session: DelegatedAgentSession, verificationText
 		session.lastTurnEndedAt = Date.now();
 		// The initial turn lets its ToolResult reach the parent before any queued
 		// follow-up starts; later turns drain immediately.
-		if (session.turnSeq === 1) setTimeout(() => drainDelegatedQueue(session), 0);
-		else drainDelegatedQueue(session);
+		const drainAndPrune = (): void => {
+			drainDelegatedQueue(session);
+			pruneDelegatedSessions();
+		};
+		if (session.turnSeq === 1) setTimeout(drainAndPrune, 0);
+		else drainAndPrune();
 	}
 }
 
@@ -1488,7 +1556,7 @@ async function runDelegatedAgent(
 		workReportPath,
 	};
 	delegatedSessions.set(subId, session);
-	agentWorkspace.registerHandle({
+	session.disposeWorkspaceHandle = agentWorkspace.registerHandle({
 		id: subId,
 		kind: 'subagent',
 		status: () => workspaceStatusOf(getSubAgent(subId)?.status ?? 'cancelled'),
@@ -1506,8 +1574,10 @@ async function runDelegatedAgent(
 function disposeDelegatedSessions(): void {
 	for (const session of delegatedSessions.values()) {
 		session.disposed = true;
+		clearDelegatedTranscriptDelta(session.id);
 		session.queue.length = 0;
 		session.client.cancelCurrentRequest();
+		session.disposeWorkspaceHandle?.();
 	}
 	delegatedSessions.clear();
 }
@@ -1662,35 +1732,39 @@ export async function runToolLoop(
 			}
 		};
 		if (allDelegations) {
-			executions.push(...await Promise.all(toolCalls.map(async (tc) => {
-				const blocked = blockedResult(tc);
-				if (blocked) return blocked;
-				events.publish({ type: 'tool.started', sessionId, turnId, toolCallId: tc.id, name: tc.name, args: tc.arguments, at: Date.now() });
-				const missing = getMissingRequiredToolArguments(tc.name, tc.arguments, availableToolDefinitions);
-				if (missing.length > 0) {
-					const toolResult = {
-						name: tc.name,
-						success: false,
-						error: 'Not executed: missing required argument(s): ' + missing.join(', ') + '. Return a corrected tool call with each required value.',
-					};
-					events.publish({ type: 'tool.completed', sessionId, turnId, toolCallId: tc.id, name: tc.name, success: false, at: Date.now() });
+			for (let offset = 0; offset < toolCalls.length; offset += MAX_PARALLEL_DELEGATIONS) {
+				const batch = toolCalls.slice(offset, offset + MAX_PARALLEL_DELEGATIONS);
+				executions.push(...await Promise.all(batch.map(async (tc) => {
+					const blocked = blockedResult(tc);
+					if (blocked) return blocked;
+					events.publish({ type: 'tool.started', sessionId, turnId, toolCallId: tc.id, name: tc.name, args: tc.arguments, at: Date.now() });
+					const missing = getMissingRequiredToolArguments(tc.name, tc.arguments, availableToolDefinitions);
+					if (missing.length > 0) {
+						const toolResult = {
+							name: tc.name,
+							success: false,
+							error: 'Not executed: missing required argument(s): ' + missing.join(', ') + '. Return a corrected tool call with each required value.',
+						};
+						events.publish({ type: 'tool.completed', sessionId, turnId, toolCallId: tc.id, name: tc.name, success: false, at: Date.now() });
+						return { toolResult, applied: false };
+					}
+					let toolResult: ToolResult;
+					try {
+						toolResult = await runDelegatedAgent(projectRoot, tc, nimClient, input, permissionMode, allowedCommands, taskState, getCheckpointId, parentContextExcerpt(conversation));
+					} catch (error) {
+						toolResult = {
+							id: tc.id,
+							name: tc.name,
+							success: false,
+							error: error instanceof Error ? error.message : String(error),
+							durationMs: 0,
+						};
+					}
+					events.publish({ type: 'tool.completed', sessionId, turnId, toolCallId: tc.id, name: tc.name, success: toolResult.success, at: Date.now() });
 					return { toolResult, applied: false };
-				}
-				let toolResult: ToolResult;
-				try {
-					toolResult = await runDelegatedAgent(projectRoot, tc, nimClient, input, permissionMode, allowedCommands, taskState, getCheckpointId, parentContextExcerpt(conversation));
-				} catch (error) {
-					toolResult = {
-						id: tc.id,
-						name: tc.name,
-						success: false,
-						error: error instanceof Error ? error.message : String(error),
-						durationMs: 0,
-					};
-				}
-				events.publish({ type: 'tool.completed', sessionId, turnId, toolCallId: tc.id, name: tc.name, success: toolResult.success, at: Date.now() });
-				return { toolResult, applied: false };
-			})));
+
+				})));
+			}
 			for (const [index, tc] of toolCalls.entries()) recordToolCallOutcome(tc, executions[index]!);
 		} else {
 			for (const tc of toolCalls) {

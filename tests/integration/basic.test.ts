@@ -8,7 +8,7 @@
 import { describe, it, expect } from 'vitest';
 import { executeTool, applyFileChange, invalidateToolCache } from '../../src/tools/index.js';
 import { fromWireToolName, toWireToolName, parseToolCallsFromText } from '../../src/llm/client.js';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const PROJECT_ROOT = process.cwd();
@@ -201,6 +201,27 @@ describe('executeTool', () => {
 			expect(calls[0]?.name).toBe('file:read');
 			expect(calls[0]?.arguments).toEqual({ path: 'package.json' });
 		});
+
+	it('does not retain oversized file reads in the process cache', async () => {
+		const path = '.test-oversized-read-cache.txt';
+		const absolutePath = resolve(PROJECT_ROOT, path);
+		const firstContent = 'a'.repeat(512 * 1024 + 1);
+		const secondContent = 'b'.repeat(512 * 1024 + 1);
+		try {
+			writeFileSync(absolutePath, firstContent, 'utf-8');
+			const originalStat = statSync(absolutePath);
+			const first = await executeTool('file:read', { path }, PROJECT_ROOT);
+			expect(first.output).toBe(firstContent);
+
+			writeFileSync(absolutePath, secondContent, 'utf-8');
+			utimesSync(absolutePath, originalStat.atime, originalStat.mtime);
+			const second = await executeTool('file:read', { path }, PROJECT_ROOT);
+			expect(second.output).toBe(secondContent);
+		} finally {
+			invalidateToolCache(PROJECT_ROOT);
+			rmSync(absolutePath, { force: true });
+		}
+	});
 
 	it('invalidates cached reads after an approved mutation', async () => {
 			const path = '.test-cache-invalidation.txt';

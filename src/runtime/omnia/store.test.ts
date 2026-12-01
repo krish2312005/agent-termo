@@ -12,6 +12,7 @@ import {
   incrementOmniaRepairAttempt,
   loadOmniaRun,
   recordOmniaEvidence,
+  subscribeOmniaRun,
   transitionOmniaRun,
 } from "./store.js";
 
@@ -64,6 +65,19 @@ describe("OMNIA run store", () => {
       "utf8",
     )) as { version: number };
     expect(saved.version).toBe(1);
+  });
+
+  it("notifies only subscribers of the matching run when persisted state changes", () => {
+    const root = projectRoot();
+    const run = createOmniaRun(root, "Build a small dashboard.");
+    const statuses: string[] = [];
+    const unsubscribe = subscribeOmniaRun(root, run.id, (updated) => statuses.push(updated.status));
+
+    transitionOmniaRun(root, run.id, "executing");
+    unsubscribe();
+    transitionOmniaRun(root, run.id, "verifying");
+
+    expect(statuses).toEqual(["executing"]);
   });
 
   it("loads version-one runs created before verification strategies were added", () => {

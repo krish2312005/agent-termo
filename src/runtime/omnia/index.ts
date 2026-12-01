@@ -10,6 +10,7 @@ export {
   getLatestOmniaRun,
   loadOmniaRun,
   recordOmniaEvidence,
+  subscribeOmniaRun,
   transitionOmniaRun,
   writeOmniaReport,
 } from "./store.js";
