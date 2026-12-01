@@ -803,7 +803,7 @@ export class NimClient {
 						return serialized;
 					}
 					const serialized = { role: message.role as 'system' | 'user' | 'assistant', content: this.messageContent(message) };
-					if (message.role === 'assistant' && message.reasoningContent) Object.assign(serialized, { reasoning_content: message.reasoningContent });
+					if (message.role === 'assistant' && typeof message.reasoningContent === 'string') Object.assign(serialized, { reasoning_content: message.reasoningContent });
 					return serialized;
 				}),
 				tools,
@@ -960,7 +960,7 @@ export class NimClient {
 				return serialized;
 			}
 			const serialized = { role: m.role as 'system' | 'user' | 'assistant', content: this.messageContent(m) };
-			if (m.role === 'assistant' && m.reasoningContent) Object.assign(serialized, { reasoning_content: m.reasoningContent });
+			if (m.role === 'assistant' && typeof m.reasoningContent === 'string') Object.assign(serialized, { reasoning_content: m.reasoningContent });
 			return serialized;
       }),
       tools: tools,
