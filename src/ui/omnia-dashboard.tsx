@@ -168,7 +168,8 @@ export function isOmniaScrollAtBottom(scrollTop: number, viewportHeight: number,
 }
 
 export function getOmniaSelectionAfterActivity(selected: number, nextMax: number, followLatest: boolean): number {
-  return followLatest ? nextMax : Math.min(selected, nextMax);
+  const max = Math.max(0, nextMax);
+  return followLatest ? max : Math.max(0, Math.min(selected, max));
 }
 
 export interface OmniaDashboardViewProps {
