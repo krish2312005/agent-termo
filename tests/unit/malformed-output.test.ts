@@ -197,7 +197,7 @@ describe('DeepSeek reasoning-content round trip', () => {
 describe('incremental streamed-output guard', () => {
 	it('detects repeated control-token lines split across single-character chunks', () => {
 		const guard = new DegenerateModelOutputStreamGuard();
-		const payload = Array.from({ length: 6 }, () => '<|open|>loop<|sep|>').join('\\n');
+		const payload = Array.from({ length: 6 }, () => '<|open|>loop<|sep|>').join('\n');
 		let detected = false;
 		for (const character of payload) detected = guard.push(character) || detected;
 		expect(detected || guard.finish()).toBe(true);
@@ -206,7 +206,7 @@ describe('incremental streamed-output guard', () => {
 	it('does not retain full long lines while detecting repeated output', () => {
 		const guard = new DegenerateModelOutputStreamGuard();
 		const line = '<|open|>' + 'x'.repeat(100_000);
-		const payload = Array.from({ length: 6 }, () => line).join('\\r\\n');
+		const payload = Array.from({ length: 6 }, () => line).join('\r\n');
 		let detected = false;
 		for (let index = 0; index < payload.length; index += 8_192) {
 			detected = guard.push(payload.slice(index, index + 8_192)) || detected;
