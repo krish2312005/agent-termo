@@ -184,12 +184,21 @@ export function repairPendingToolCallResults(
   return repairedCount;
 }
 
-/** Keep the newest part of a project context file in the model prompt; the full file stays on disk. */
-export function retainRecentContextText(content: string, maxCharacters: number, label: string): string {
+/** Bound prompt-injected project context while leaving the complete file on disk. */
+export function retainRecentContextText(
+  content: string,
+  maxCharacters: number,
+  label: string,
+  keep: 'head' | 'tail' = 'tail',
+): string {
   if (content.length <= maxCharacters) return content;
-  const marker = `[Earlier ${label} omitted from the prompt; the complete file remains available on disk.]\n\n`;
-  if (maxCharacters <= marker.length) return content.slice(-Math.max(0, maxCharacters));
-  return marker + content.slice(-(maxCharacters - marker.length));
+  const marker = keep === 'head'
+    ? `[Later ${label} omitted from the prompt; the complete file remains available on disk.]\n\n`
+    : `[Earlier ${label} omitted from the prompt; the complete file remains available on disk.]\n\n`;
+  if (maxCharacters <= marker.length) return content.slice(keep === 'head' ? 0 : -Math.max(0, maxCharacters));
+  return keep === 'head'
+    ? content.slice(0, maxCharacters - marker.length) + '\n\n' + marker.trim()
+    : marker + content.slice(-(maxCharacters - marker.length));
 }
 
 export function estimateContextTokens(messages: ConversationMessage[], tools?: unknown[], model?: string): number {
