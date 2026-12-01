@@ -45,7 +45,7 @@ describe('context budgeting and compaction', () => {
           { id: 'call-test', name: 'bash:execute', arguments: { command: 'bun test' } },
         ],
       }),
-      message('tool', 'Tool: file:read\\nStatus: success\\nOutput: source', { id: 'call-read' }),
+      message('tool', 'Tool: file:read\nStatus: success\\nOutput: source', { id: 'call-read' }),
       message('user', 'Continue from the interrupted run.'),
     ];
 
@@ -65,7 +65,7 @@ describe('context budgeting and compaction', () => {
     const conversation: ConversationMessage[] = [
       message('system', 'System prompt'),
       message('user', 'Current objective.'),
-      message('tool', 'Tool: file:read\\nStatus: success\\nOutput: important source evidence', { id: 'orphaned-call' }),
+      message('tool', 'Tool: file:read\nStatus: success\\nOutput: important source evidence', { id: 'orphaned-call' }),
     ];
 
     expect(repairPendingToolCallResults(conversation)).toBe(1);
@@ -82,7 +82,7 @@ describe('context budgeting and compaction', () => {
       message('assistant', '', {
         toolCalls: [{ id: 'old-call', name: 'bash:execute', arguments: { command: 'bun test' } }],
       }),
-      message('tool', 'Tool: bash:execute\\nStatus: failure\\nError: test failed', { id: 'old-call' }),
+      message('tool', 'Tool: bash:execute\nStatus: failure\nError: test failed', { id: 'old-call' }),
     ];
     for (let index = 0; index < 6; index++) {
       conversation.push(message('user', 'Intermediate request ' + index + ' ' + 'x'.repeat(2_500)));
