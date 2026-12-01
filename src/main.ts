@@ -1523,7 +1523,7 @@ async function runDelegatedAgent(
 	delegatedClient.setModel(nimClient.getModel());
 	delegatedClient.setThinkingCapacity(nimClient.getThinkingCapacity());
 	const [projectMemory, projectTimeline] = await Promise.all([
-		loadMemory(projectRoot).then((content) => retainRecentContextText(content, 25_000, 'project memory')),
+		loadMemory(projectRoot).then((content) => retainRecentContextText(content, 25_000, 'project memory', 'head')),
 		loadTimeline(projectRoot).then((content) => retainRecentContextText(content, 15_000, 'project timeline')),
 	]);
 	const delegatedMessages: ConversationMessage[] = [
@@ -2514,7 +2514,7 @@ export async function runRepl(projectRoot?: string): Promise<void> {
 	let includeSessionHistory = false;
 	const buildSessionPrompt = (): string => {
 		// Project docs and skill catalogs are loaded only for a task that needs them.
-		const memory = includeProjectContext ? retainRecentContextText(loadMemorySync(projectRoot), 25_000, 'project memory') : '';
+		const memory = includeProjectContext ? retainRecentContextText(loadMemorySync(projectRoot), 25_000, 'project memory', 'head') : '';
 		const timeline = includeProjectContext ? retainRecentContextText(loadTimelineSync(projectRoot), 15_000, 'project timeline') : '';
 		const memoryContext = includeSessionHistory ? loadSessionLogContext(projectRoot, 6_000) : '';
 		let prompt = buildSystemPrompt(
