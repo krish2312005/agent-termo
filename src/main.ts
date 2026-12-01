@@ -2,7 +2,7 @@
 // Agent-Termo — Main REPL entry point
 // =============================================================================
 
-import { removeSubAgentActivity, NimClient, parseToolCallsFromText, type CompletionRequestOptions, type ThinkingCapacity } from './llm/client.js';
+import { NimClient, parseToolCallsFromText, type CompletionRequestOptions, type ThinkingCapacity } from './llm/client.js';
 import { buildPlanContext, formatTaskPlanMarkdown, parseTaskPlan, PLAN_PROGRESS_TOOL, updatePlanStep, writeTaskPlanFile, type TaskPlan } from './runtime/plans.js';
 import { getToolLoopStopReason } from './runtime/run-budget.js';
 import {
