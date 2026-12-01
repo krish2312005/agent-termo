@@ -383,7 +383,11 @@ export function prepareConversationForRequest(
     : Math.floor(budget.inputBudgetTokens * COMPACTION_TARGET_RATIO);
 
   if (estimatedBeforeTokens <= target) {
-    return { estimatedBeforeTokens, estimatedAfterTokens: estimatedBeforeTokens, budget, compacted: false, archivedMessages: [] };
+    // Even without compaction, normalize legacy orphaned tool outputs before
+    // the conversation is serialized for the provider.
+    repairPendingToolCallResults(conversation);
+    const estimatedAfterTokens = estimateContextTokens(conversation, tools, model);
+    return { estimatedBeforeTokens, estimatedAfterTokens, budget, compacted: false, archivedMessages: [] };
   }
 
   const turns = groupTurns(conversation.slice(1));
