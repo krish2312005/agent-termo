@@ -1654,7 +1654,9 @@ export async function runToolLoop(
 			}
 		};
 		if (allDelegations) {
-			executions.push(...await Promise.all(toolCalls.map(async (tc) => {
+			for (let offset = 0; offset < toolCalls.length; offset += 2) {
+				const batch = toolCalls.slice(offset, offset + 2);
+				executions.push(...await Promise.all(batch.map(async (tc) => {
 				const blocked = blockedResult(tc);
 				if (blocked) return blocked;
 				events.publish({ type: 'tool.started', sessionId, turnId, toolCallId: tc.id, name: tc.name, args: tc.arguments, at: Date.now() });
@@ -1672,6 +1674,7 @@ export async function runToolLoop(
 				events.publish({ type: 'tool.completed', sessionId, turnId, toolCallId: tc.id, name: tc.name, success: toolResult.success, at: Date.now() });
 				return { toolResult, applied: false };
 			})));
+			}
 			for (const [index, tc] of toolCalls.entries()) recordToolCallOutcome(tc, executions[index]!);
 		} else {
 			for (const tc of toolCalls) {
