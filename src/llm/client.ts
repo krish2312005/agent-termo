@@ -790,7 +790,7 @@ export class NimClient {
 						return { role: 'tool' as const, content: message.content, tool_call_id: message.id };
 					}
 					if (message.role === 'assistant' && message.toolCalls?.length) {
-						return {
+						const serialized = {
 							role: 'assistant' as const,
 							content: message.content || null,
 							tool_calls: message.toolCalls.map((call) => ({
@@ -799,8 +799,12 @@ export class NimClient {
 								function: { name: toWireToolName(call.name), arguments: JSON.stringify(call.arguments) },
 							})),
 						};
+						if (message.reasoningContent) Object.assign(serialized, { reasoning_content: message.reasoningContent });
+						return serialized;
 					}
-					return { role: message.role as 'system' | 'user' | 'assistant', content: this.messageContent(message) };
+					const serialized = { role: message.role as 'system' | 'user' | 'assistant', content: this.messageContent(message) };
+					if (message.role === 'assistant' && message.reasoningContent) Object.assign(serialized, { reasoning_content: message.reasoningContent });
+					return serialized;
 				}),
 				tools,
 				temperature: 0.3,
@@ -814,6 +818,7 @@ export class NimClient {
 			});
 
 			const rawChunks: string[] = [];
+			const reasoningChunks: string[] = [];
 			const textFilter = new ToolCallTextFilter();
 			const toolCalls = new ToolCallStreamAccumulator();
 			const toolCallSnapshots = new Map<number, { name: string; arguments: string }>();
@@ -862,6 +867,12 @@ export class NimClient {
 				}
 				const delta = chunk.choices[0]?.delta;
 				if (!delta) continue;
+				const reasoningDelta = (delta as unknown as { reasoning_content?: string }).reasoning_content ?? '';
+				if (reasoningDelta) {
+					reasoningChunks.push(reasoningDelta);
+					outputCharacters += reasoningDelta.length;
+					this.updateRequestOutputUsage(Math.ceil(outputCharacters / 4));
+				}
 				const rawContent = delta.content ?? '';
 				if (rawContent) {
 					rawChunks.push(rawContent);
@@ -904,7 +915,8 @@ export class NimClient {
 			const parsedToolCalls = toolCalls.toToolCalls();
 			if (parsedToolCalls.length === 0) parsedToolCalls.push(...parseToolCallsFromText(content));
 			const visibleContent = removeToolCallMarkup(stripToolCallJson(content));
-			yield { content: visibleContent, toolCalls: parsedToolCalls };
+			const reasoningContent = reasoningChunks.join('');
+			yield { content: visibleContent, toolCalls: parsedToolCalls, ...(reasoningContent ? { reasoningContent } : {}) };
 		} finally {
 			this.inFlightUsage = null;
 			if (this.activeController === controller) this.activeController = null;
@@ -933,7 +945,7 @@ export class NimClient {
 				return { role: 'tool' as const, content: m.content, tool_call_id: m.id };
 			}
 			if (m.role === 'assistant' && m.toolCalls?.length) {
-				return {
+				const serialized = {
 					role: 'assistant' as const,
 					content: m.content || null,
 					tool_calls: m.toolCalls.map((tc) => ({
@@ -942,8 +954,12 @@ export class NimClient {
 						function: { name: toWireToolName(tc.name), arguments: JSON.stringify(tc.arguments) },
 					})),
 				};
+				if (m.reasoningContent) Object.assign(serialized, { reasoning_content: m.reasoningContent });
+				return serialized;
 			}
-				return { role: m.role as 'system' | 'user' | 'assistant', content: this.messageContent(m) };
+			const serialized = { role: m.role as 'system' | 'user' | 'assistant', content: this.messageContent(m) };
+			if (m.role === 'assistant' && m.reasoningContent) Object.assign(serialized, { reasoning_content: m.reasoningContent });
+			return serialized;
       }),
       tools: tools,
       temperature: 0.3,
@@ -956,6 +972,7 @@ export class NimClient {
 		});
 
 		const msg = response.choices[0]?.message;
+		const reasoningContent = (msg as unknown as { reasoning_content?: string } | undefined)?.reasoning_content;
 		const responseUsage = response.usage;
 		if (responseUsage) {
 			const estimatedPromptTokens = this.estimatePromptTokens(messages, tools);
@@ -993,7 +1010,7 @@ export class NimClient {
 	    content = removeToolCallMarkup(stripToolCallJson(content));
 
 		if (this.activeController === controller) this.activeController = null;
-		return { content, toolCalls };
+		return { content, toolCalls, ...(reasoningContent ? { reasoningContent } : {}) };
   }
 }
 
