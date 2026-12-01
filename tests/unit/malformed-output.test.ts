@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+	DegenerateModelOutputStreamGuard,
 	MalformedModelOutputError,
+	MAX_STREAM_OUTPUT_CHARACTERS,
 	MALFORMED_MODEL_OUTPUT_MESSAGE,
 	NimClient,
 	isDegenerateModelOutput,
@@ -192,6 +194,27 @@ describe('DeepSeek reasoning-content round trip', () => {
 	});
 });
 
+describe('incremental streamed-output guard', () => {
+	it('detects repeated control-token lines split across single-character chunks', () => {
+		const guard = new DegenerateModelOutputStreamGuard();
+		const payload = Array.from({ length: 6 }, () => '<|open|>loop<|sep|>').join('\\n');
+		let detected = false;
+		for (const character of payload) detected = guard.push(character) || detected;
+		expect(detected || guard.finish()).toBe(true);
+	});
+
+	it('does not retain full long lines while detecting repeated output', () => {
+		const guard = new DegenerateModelOutputStreamGuard();
+		const line = '<|open|>' + 'x'.repeat(100_000);
+		const payload = Array.from({ length: 6 }, () => line).join('\\r\\n');
+		let detected = false;
+		for (let index = 0; index < payload.length; index += 8_192) {
+			detected = guard.push(payload.slice(index, index + 8_192)) || detected;
+		}
+		expect(detected || guard.finish()).toBe(true);
+	});
+});
+
 describe('streaming guard', () => {
 	it('aborts a live stream and throws instead of yielding degenerate content', async () => {
 		const runaway = userSampleRunaway(6);
@@ -217,6 +240,23 @@ describe('streaming guard', () => {
 		expect(thrown).toBeInstanceOf(MalformedModelOutputError);
 		expect((thrown as MalformedModelOutputError).retryable).toBe(false);
 		expect(yielded).toEqual([]);
+	});
+
+	it('aborts streamed responses that exceed the memory safety ceiling', async () => {
+		const oversized = 'x'.repeat(MAX_STREAM_OUTPUT_CHARACTERS + 1);
+		const client = offlineClient({
+			chat: {
+				completions: {
+					create: async () => (async function* () {
+						yield { choices: [{ delta: { content: oversized } }] };
+					})(),
+				},
+			},
+		});
+
+		await expect(async () => {
+			for await (const _ of client.streamComplete(messages)) { /* consume stream */ }
+		}).rejects.toThrow('streaming safety limit');
 	});
 
 	it('rejects degenerate non-streamed content before returning it', async () => {
