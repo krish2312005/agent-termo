@@ -3,6 +3,7 @@
 // =============================================================================
 
 import OpenAI from 'openai';
+import { createHash } from 'node:crypto';
 import type { ToolCall, ConversationMessage, ToolDef, TokenUsage } from '../types/index.js';
 import { mergeModels, type ModelInfo } from './models.js';
 import { estimateContextTokens, recordContextTokenUsage, resolveContextBudget } from '../runtime/context.js';
@@ -147,13 +148,15 @@ const REPEATED_CLOSING_MARKER = '<|close|>message<|sep|>';
  * and rescanning the entire response after every provider chunk.
  */
 export class DegenerateModelOutputStreamGuard {
-	private currentLine = '';
-	private previousLine = '';
+	private currentLineHash = createHash('sha256');
+	private previousLineFingerprint = '';
 	private repeatedLineCount = 0;
 	private controlTail = '';
 	private closingTail = '';
 	private closingMarkerCount = 0;
 	private hasControlToken = false;
+	private hasLineContent = false;
+	private pendingCarriageReturn = false;
 	private detected = false;
 
 	push(chunk: string): boolean {
@@ -184,30 +187,64 @@ export class DegenerateModelOutputStreamGuard {
 		}
 
 		let offset = 0;
-		let newline = chunk.indexOf('\n', offset);
+		let newline = chunk.indexOf('\\n', offset);
 		while (newline >= 0) {
-			this.currentLine += chunk.slice(offset, newline);
-			this.recordLine(this.currentLine.endsWith('\r') ? this.currentLine.slice(0, -1) : this.currentLine);
-			this.currentLine = '';
+			this.appendLinePart(chunk.slice(offset, newline), true);
 			offset = newline + 1;
-			newline = chunk.indexOf('\n', offset);
+			newline = chunk.indexOf('\\n', offset);
 		}
-		this.currentLine += chunk.slice(offset);
+		this.appendLinePart(chunk.slice(offset), false);
 		return this.detected;
 	}
 
 	finish(): boolean {
-		if (!this.detected && this.currentLine) {
-			this.recordLine(this.currentLine.endsWith('\r') ? this.currentLine.slice(0, -1) : this.currentLine);
-			this.currentLine = '';
+		if (!this.detected && (this.hasLineContent || this.pendingCarriageReturn)) {
+			if (this.pendingCarriageReturn) {
+				this.currentLineHash.update('\\r');
+				this.hasLineContent = true;
+				this.pendingCarriageReturn = false;
+			}
+			this.recordLine();
 		}
 		return this.detected;
 	}
 
-	private recordLine(line: string): void {
-		if (line && line === this.previousLine) this.repeatedLineCount++;
-		else this.repeatedLineCount = line ? 1 : 0;
-		this.previousLine = line;
+	private appendLinePart(part: string, endsLine: boolean): void {
+		if (this.pendingCarriageReturn) {
+			if (part.length > 0) {
+				this.currentLineHash.update('\\r');
+				this.hasLineContent = true;
+			}
+			if (part.length > 0 || endsLine) this.pendingCarriageReturn = false;
+		}
+
+		let value = part;
+		if (value.endsWith('\\r')) {
+			value = value.slice(0, -1);
+			this.pendingCarriageReturn = true;
+		}
+		if (value) {
+			this.currentLineHash.update(value);
+			this.hasLineContent = true;
+		}
+		if (endsLine) {
+			this.pendingCarriageReturn = false;
+			this.recordLine();
+		}
+	}
+
+	private recordLine(): void {
+		if (!this.hasLineContent) {
+			this.previousLineFingerprint = '';
+			this.repeatedLineCount = 0;
+		} else {
+			const fingerprint = this.currentLineHash.digest('hex');
+			if (fingerprint === this.previousLineFingerprint) this.repeatedLineCount++;
+			else this.repeatedLineCount = 1;
+			this.previousLineFingerprint = fingerprint;
+		}
+		this.currentLineHash = createHash('sha256');
+		this.hasLineContent = false;
 		if (this.hasControlToken && this.repeatedLineCount >= DEGENERATE_REPEAT_THRESHOLD) this.detected = true;
 	}
 }
