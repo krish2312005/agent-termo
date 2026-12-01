@@ -3,6 +3,7 @@ import {
 	DegenerateModelOutputStreamGuard,
 	MalformedModelOutputError,
 	MALFORMED_MODEL_OUTPUT_MESSAGE,
+	MAX_STREAM_OUTPUT_CHARACTERS,
 	NimClient,
 	isDegenerateModelOutput,
 } from '../../src/llm/client.js';
@@ -136,6 +137,23 @@ describe('streaming guard', () => {
 		expect(thrown).toBeInstanceOf(MalformedModelOutputError);
 		expect((thrown as MalformedModelOutputError).retryable).toBe(false);
 		expect(yielded).toEqual([]);
+	});
+
+	it('aborts streamed output that exceeds the memory safety ceiling', async () => {
+		const oversized = 'x'.repeat(MAX_STREAM_OUTPUT_CHARACTERS + 1);
+		const client = offlineClient({
+			chat: {
+				completions: {
+					create: async () => (async function* () {
+						yield { choices: [{ delta: { content: oversized } }] };
+					})(),
+				},
+			},
+		});
+
+		await expect(async () => {
+			for await (const chunk of client.streamComplete(messages)) void chunk;
+		}).rejects.toThrow('streaming safety limit');
 	});
 
 	it('rejects degenerate non-streamed content before returning it', async () => {
