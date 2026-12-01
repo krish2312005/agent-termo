@@ -30,7 +30,7 @@ type OmniaRunListener = (run: OmniaRun) => void;
 const runListeners = new Map<string, Set<OmniaRunListener>>();
 
 function runListenerKey(projectRoot: string, id: string): string {
-  return resolve(projectRoot) + "\\0" + id;
+  return resolve(projectRoot) + "\0" + id;
 }
 
 /** Subscribe to in-process updates for one persisted run; no polling or disk reload is needed. */
