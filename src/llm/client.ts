@@ -162,6 +162,10 @@ export class DegenerateModelOutputStreamGuard {
 		const controlScan = this.controlTail + chunk;
 		if (RAW_CONTROL_TOKEN.test(controlScan)) this.hasControlToken = true;
 		this.controlTail = controlScan.slice(-8);
+		if (this.hasControlToken && this.repeatedLineCount >= DEGENERATE_REPEAT_THRESHOLD) {
+			this.detected = true;
+			return true;
+		}
 
 		const closingScan = this.closingTail + chunk;
 		let cursor = 0;
