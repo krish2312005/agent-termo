@@ -449,9 +449,9 @@ function recordTaskAction(state: TaskState, action: string): void {
 }
 
 /**
- * Keep tool execution and model conversation formats separate. The model must
- * receive the complete outcome, not a UI-oriented summary that can hide an
- * empty error line or discard stderr/exit status.
+ * Keep tool execution and model conversation formats separate. Preserve the
+ * command, exit status, stdout/stderr labels, and failure diagnostics, but clip
+ * oversized payloads before they enter retained conversation history.
  */
 const MAX_MODEL_TOOL_RESULT_CHARACTERS = 32_000;
 const TOOL_RESULT_TRUNCATION_MARKER = '\n\n[Tool output clipped before entering conversation history; rerun the command or read the file for more detail.]\n\n';
