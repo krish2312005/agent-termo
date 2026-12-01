@@ -191,13 +191,16 @@ export function retainRecentContextText(
   label: string,
   keep: 'head' | 'tail' = 'tail',
 ): string {
+  if (maxCharacters <= 0) return '';
   if (content.length <= maxCharacters) return content;
   const marker = keep === 'head'
-    ? `[Later ${label} omitted from the prompt; the complete file remains available on disk.]\n\n`
+    ? `\n\n[Later ${label} omitted from the prompt; the complete file remains available on disk.]`
     : `[Earlier ${label} omitted from the prompt; the complete file remains available on disk.]\n\n`;
-  if (maxCharacters <= marker.length) return content.slice(keep === 'head' ? 0 : -Math.max(0, maxCharacters));
+  if (maxCharacters <= marker.length) return keep === 'head'
+    ? content.slice(0, maxCharacters)
+    : content.slice(-maxCharacters);
   return keep === 'head'
-    ? content.slice(0, maxCharacters - marker.length) + '\n\n' + marker.trim()
+    ? content.slice(0, maxCharacters - marker.length) + marker
     : marker + content.slice(-(maxCharacters - marker.length));
 }
 
