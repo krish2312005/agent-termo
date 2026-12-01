@@ -1018,6 +1018,29 @@ interface DelegatedAgentSession {
 
 const delegatedSessions = new Map<string, DelegatedAgentSession>();
 const MAX_RETAINED_DELEGATED_SESSIONS = 8;
+type AssistantDeltaEvent = Extract<AgentTranscriptEvent, { type: 'assistant.delta' }>;
+const pendingDelegatedTranscriptDeltas = new Map<string, {
+  session: DelegatedAgentSession;
+  event: AssistantDeltaEvent;
+  text: string;
+  timer: ReturnType<typeof setTimeout>;
+}>();
+
+function flushDelegatedTranscriptDelta(agentId: string): void {
+  const pending = pendingDelegatedTranscriptDeltas.get(agentId);
+  if (!pending) return;
+  clearTimeout(pending.timer);
+  pendingDelegatedTranscriptDeltas.delete(agentId);
+  if (pending.session.disposed) return;
+  agentTranscripts.append({ ...pending.event, text: pending.text });
+}
+
+function clearDelegatedTranscriptDelta(agentId: string): void {
+  const pending = pendingDelegatedTranscriptDeltas.get(agentId);
+  if (!pending) return;
+  clearTimeout(pending.timer);
+  pendingDelegatedTranscriptDeltas.delete(agentId);
+}
 
 /** Release finished delegated sessions so long OMNIA runs cannot retain every client/history forever. */
 function pruneDelegatedSessions(): void {
@@ -1030,6 +1053,7 @@ function pruneDelegatedSessions(): void {
 	while (delegatedSessions.size > MAX_RETAINED_DELEGATED_SESSIONS && candidates.length > 0) {
 		const session = candidates.shift()!;
 		session.disposed = true;
+		clearDelegatedTranscriptDelta(session.id);
 		session.client.cancelCurrentRequest();
 		session.disposeWorkspaceHandle?.();
 		delegatedSessions.delete(session.id);
@@ -1041,7 +1065,23 @@ function pruneDelegatedSessions(): void {
 /** Never write into a transcript after /clear disposed the session. */
 function appendDelegatedTranscript(session: DelegatedAgentSession, event: (agentId: string) => AgentTranscriptEvent): void {
 	if (session.disposed) return;
-	agentTranscripts.append(event(session.id));
+	const next = event(session.id);
+	if (next.type === 'assistant.delta') {
+		const pending = pendingDelegatedTranscriptDeltas.get(session.id);
+		if (pending && pending.event.messageId === next.messageId) {
+			pending.text += next.text;
+			pending.event = next;
+			if (pending.text.length >= 8_192) flushDelegatedTranscriptDelta(session.id);
+			return;
+		}
+		flushDelegatedTranscriptDelta(session.id);
+		const timer = setTimeout(() => flushDelegatedTranscriptDelta(session.id), 33);
+		pendingDelegatedTranscriptDeltas.set(session.id, { session, event: next, text: next.text, timer });
+		return;
+	}
+	// Preserve event order: all buffered text is committed before tool/status/end events.
+	flushDelegatedTranscriptDelta(session.id);
+	agentTranscripts.append(next);
 }
 
 function appendDelegatedStatus(session: DelegatedAgentSession, status: WorkspaceStatus, detail?: string): void {
@@ -1533,6 +1573,7 @@ async function runDelegatedAgent(
 function disposeDelegatedSessions(): void {
 	for (const session of delegatedSessions.values()) {
 		session.disposed = true;
+		clearDelegatedTranscriptDelta(session.id);
 		session.queue.length = 0;
 		session.client.cancelCurrentRequest();
 		session.disposeWorkspaceHandle?.();
