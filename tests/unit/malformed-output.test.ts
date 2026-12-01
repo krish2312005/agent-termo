@@ -114,8 +114,20 @@ describe('DeepSeek reasoning-content round trip', () => {
 			},
 		});
 
+		const tools = client.buildToolDefs([{
+			name: 'file:read',
+			description: 'Read a project file.',
+			parameters: {
+				type: 'object',
+				properties: { path: { type: 'string', description: 'Relative file path.' } },
+				required: ['path'],
+			},
+		}]);
 		let first: { content: string; toolCalls: Array<{ id: string; name: string; arguments: Record<string, unknown> }>; reasoningContent?: string } | undefined;
-		for await (const result of client.streamComplete(messages)) first = result;
+		for await (const result of client.streamComplete(messages, tools)) first = result;
+		const sentTools = requests[0]?.tools as Array<{ type: string; function: { name: string } }>;
+		expect(sentTools).toHaveLength(1);
+		expect(sentTools[0]).toMatchObject({ type: 'function', function: { name: 'file_read' } });
 		expect(first?.reasoningContent).toBe('I should inspect the source first.');
 		expect(first?.toolCalls[0]).toMatchObject({ id: 'call_0', name: 'file:read' });
 
@@ -131,7 +143,7 @@ describe('DeepSeek reasoning-content round trip', () => {
 			},
 			{ id: 'call_0', role: 'tool', content: 'source read', timestamp: new Date() },
 		];
-		for await (const _ of client.streamComplete(resumedMessages)) { /* consume the follow-up */ }
+		for await (const _ of client.streamComplete(resumedMessages, tools)) { /* consume the follow-up */ }
 		const secondRequestMessages = requests[1]?.messages as Array<Record<string, unknown>>;
 		const assistant = secondRequestMessages.find((message) => message.role === 'assistant');
 		expect(assistant?.reasoning_content).toBe('I should inspect the source first.');
