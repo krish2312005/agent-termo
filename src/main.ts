@@ -1823,7 +1823,7 @@ export async function runToolLoop(
 			// Send conversation (including tool results) back to the LLM
 			// The LLM will either produce text or more tool calls
 			startSpinner('Working');
-		let result: { content: string; toolCalls: ToolCall[] };
+		let result: { content: string; toolCalls: ToolCall[]; reasoningContent?: string };
 			try {
 				const tools = nimClient.buildToolDefs([...(agentToolDefinitions ?? [...TOOL_DEFINITIONS, ...getMcpToolDefinitions()]), ...(taskPlan?.status === 'in_progress' ? [PLAN_PROGRESS_TOOL] : [])]);
 				const streamed = new MarkdownPrinter();
@@ -1870,6 +1870,7 @@ export async function runToolLoop(
 				result = {
 					content: fallback.content,
 					toolCalls: fallback.toolCalls.length > 0 ? fallback.toolCalls : parseToolCallsFromText(fallback.content),
+					reasoningContent: fallback.reasoningContent,
 				};
 				} catch (err2) {
 					stopSpinner();
