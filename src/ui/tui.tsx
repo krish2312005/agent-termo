@@ -22,7 +22,7 @@ import { sanitizeDisplayLine, sanitizeDisplayText } from "./display-text.js";
 import { GIT_GRAPH_COLORS, ROLES } from "./theme.js";
 import type { GitBranchInfo, GitDashboardData, GitGraphRow, GitHubSummary } from "../runtime/git-graph.js";
 import { getGitDashboardItemCount, GitDashboardView, isDashboardEnterKey, type GitDashboardFeedback, type GitDashboardTab } from "./git-dashboard.js";
-import { OmniaDashboardView, getOmniaDashboardItemCount, groupOmniaActivityEntries, shouldReopenOmniaDashboard } from "./omnia-dashboard.js";
+import { OmniaDashboardView, getOmniaDashboardItemCount, getOmniaSelectionAfterActivity, groupOmniaActivityEntries, shouldReopenOmniaDashboard } from "./omnia-dashboard.js";
 import { formatOmniaReport, loadOmniaRun, subscribeOmniaRun } from "../runtime/omnia/index.js";
 import type { OmniaRun } from "../runtime/omnia/types.js";
 import type { PermissionMode } from "../types/index.js";
@@ -150,7 +150,7 @@ function applyOmniaDashboardRun(latest: OmniaRun): void {
   if (!current || current.runId !== latest.id) return;
   const max = Math.max(0, getOmniaDashboardItemCount(latest, groupOmniaActivityEntries(entries()).length) - 1);
   setOmniaDashboardState((state) => state
-    ? { ...state, run: latest, selected: omniaDashboardFollowLatest ? max : Math.min(state.selected, max) }
+    ? { ...state, run: latest, selected: getOmniaSelectionAfterActivity(state.selected, max, omniaDashboardFollowLatest) }
     : state);
   if (["completed", "completed_with_warnings", "blocked", "failed", "cancelled"].includes(latest.status)) {
     unsubscribeFromOmniaRun();
@@ -935,10 +935,12 @@ function App() {
       lastOmniaActivityCount = currentEntries.length;
       return;
     }
-    const previousMax = getOmniaDashboardItemCount(current.run, groupOmniaActivityEntries(currentEntries.slice(0, lastOmniaActivityCount)).length) - 1;
-    const nextMax = getOmniaDashboardItemCount(current.run, groupOmniaActivityEntries(currentEntries).length) - 1;
-    if (currentEntries.length !== lastOmniaActivityCount && omniaDashboardFollowLatest) {
-      setOmniaDashboardState((state) => state ? { ...state, selected: nextMax } : state);
+    const activityCount = groupOmniaActivityEntries(currentEntries).length;
+    const nextMax = getOmniaDashboardItemCount(current.run, activityCount) - 1;
+    if (currentEntries.length !== lastOmniaActivityCount) {
+      setOmniaDashboardState((state) => state
+        ? { ...state, selected: getOmniaSelectionAfterActivity(state.selected, nextMax, omniaDashboardFollowLatest) }
+        : state);
     }
     lastOmniaActivityCount = currentEntries.length;
   });
