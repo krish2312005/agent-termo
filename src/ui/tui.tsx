@@ -17,6 +17,7 @@ import { For, Index, Show, createEffect, createMemo, createSignal, onCleanup, ty
 import { createInterface } from "node:readline";
 import packageJson from "../../package.json" with { type: "json" };
 import { copySelectedText } from "./selection-copy.js";
+import { appendBoundedUiEntries, appendBoundedUiEntryDelta } from "./transcript-buffer.js";
 import { sanitizeDisplayLine, sanitizeDisplayText } from "./display-text.js";
 import { GIT_GRAPH_COLORS, ROLES } from "./theme.js";
 import type { GitBranchInfo, GitDashboardData, GitGraphRow, GitHubSummary } from "../runtime/git-graph.js";
@@ -613,10 +614,24 @@ function addEntry(content: string, kind: UiKind): void {
     if (clean) process.stdout.write(clean.endsWith("\n") ? clean : clean + "\n");
     return;
   }
-  setEntries((current) => [...current, { id: nextId++, kind, content: clean }]);
+  setEntries((current) => appendBoundedUiEntries(current, [{ id: nextId++, kind, content: clean }]));
 }
 
 let activeStreamId: number | null = null;
+let pendingAssistantDelta = "";
+let assistantDeltaTimer: ReturnType<typeof setTimeout> | null = null;
+
+function flushAssistantDelta(): void {
+  if (assistantDeltaTimer) clearTimeout(assistantDeltaTimer);
+  assistantDeltaTimer = null;
+  const delta = pendingAssistantDelta;
+  pendingAssistantDelta = "";
+  if (!delta || activeStreamId === null || !renderer) return;
+  const id = activeStreamId;
+  setEntries((current) => appendBoundedUiEntryDelta(current, id, delta));
+}
+
+
 export function appendLog(content: string, kind: UiKind = "info"): void {
   addEntry(content, kind);
 }
@@ -638,18 +653,22 @@ export function appendGitGraphRows(rows: GitGraphRow[]): void {
     }
     return;
   }
-  setEntries((current) => [
-    ...current,
-    ...cleanRows.map((gitGraph) => ({ id: nextId++, kind: "git-graph" as const, content: "", gitGraph })),
-  ]);
+  const additions = cleanRows.map((gitGraph) => ({ id: nextId++, kind: "git-graph" as const, content: "", gitGraph }));
+  setEntries((current) => appendBoundedUiEntries(current, additions));
 }
 export function clearLog(): void {
+  if (assistantDeltaTimer) clearTimeout(assistantDeltaTimer);
+  assistantDeltaTimer = null;
+  pendingAssistantDelta = "";
   setEntries([]);
   activeStreamId = null;
 }
 export function beginAssistantStream(): void {
+  flushAssistantDelta();
   activeStreamId = nextId++;
-  if (renderer) setEntries((current) => [...current, { id: activeStreamId!, kind: "markdown", content: "", streaming: true }]);
+  if (renderer) {
+    setEntries((current) => appendBoundedUiEntries(current, [{ id: activeStreamId!, kind: "markdown", content: "", streaming: true }]));
+  }
 }
 export function appendAssistantDelta(content: string): void {
   if (!content) return;
@@ -658,10 +677,15 @@ export function appendAssistantDelta(content: string): void {
     return;
   }
   if (activeStreamId === null) beginAssistantStream();
-  const id = activeStreamId;
-  setEntries((current) => current.map((entry) => entry.id === id ? { ...entry, content: entry.content + content } : entry));
+  pendingAssistantDelta += content;
+  if (pendingAssistantDelta.length >= 8_192) {
+    flushAssistantDelta();
+  } else if (!assistantDeltaTimer) {
+    assistantDeltaTimer = setTimeout(flushAssistantDelta, 33);
+  }
 }
 export function finishAssistantStream(): void {
+  flushAssistantDelta();
   if (activeStreamId !== null) {
     const id = activeStreamId;
     setEntries((current) => current.map((entry) => entry.id === id ? { ...entry, streaming: false } : entry));
@@ -855,17 +879,33 @@ function App() {
 
   // Only the selected agent's transcript may force a re-render or move the
   // scrollbox; hidden agents keep streaming into the store untouched.
-  const offTranscript = agentTranscripts.subscribe((agentId) => {
-    if (agentId !== getSelectedAgentId()) return;
+  let pendingTranscriptAgentId: string | null = null;
+  let transcriptRenderTimer: ReturnType<typeof setTimeout> | null = null;
+  const flushTranscriptRender = (): void => {
+    transcriptRenderTimer = null;
+    const agentId = pendingTranscriptAgentId;
+    pendingTranscriptAgentId = null;
+    if (!agentId || agentId !== getSelectedAgentId()) return;
     setTranscriptRevision((revision) => revision + 1);
     if (atBottomByAgent.get(agentId) === true && scrollbox) scrollbox.scrollTo(Infinity);
+  };
+  const offTranscript = agentTranscripts.subscribe((agentId) => {
+    if (agentId !== getSelectedAgentId()) return;
+    pendingTranscriptAgentId = agentId;
+    if (!transcriptRenderTimer) transcriptRenderTimer = setTimeout(flushTranscriptRender, 33);
   });
-  onCleanup(offTranscript);
+  onCleanup(() => {
+    offTranscript();
+    if (transcriptRenderTimer) clearTimeout(transcriptRenderTimer);
+  });
 
   setSelectedAgentIdSignal(getSelectedAgentId());
   syncLiveTicker(currentNodes());
   onCleanup(() => {
     if (liveTicker) clearInterval(liveTicker);
+    if (assistantDeltaTimer) clearTimeout(assistantDeltaTimer);
+    assistantDeltaTimer = null;
+    pendingAssistantDelta = "";
     unsubscribeFromOmniaRun();
     if (leaderTimer) clearTimeout(leaderTimer);
     if (noticeTimer) clearTimeout(noticeTimer);
