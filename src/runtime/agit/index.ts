@@ -214,9 +214,10 @@ function currentHead(root: string): string {
 function isClean(root: string): boolean {
   const changes = git(root, ["status", "--porcelain=v1", "--untracked-files=all"])
     .split(/\r?\n/).filter(Boolean);
-  // Agent-Termo runtime folders and dependency trees are not project source.
+  // Newly created files under .agent-termo are managed Agent-Termo data.
+  // Exempt only untracked files; staged or modified tracked files still block isolation.
   return changes.every((line) =>
-    /^\?\? \.agent-termo\/(?!skills(?:\/|$))/.test(line) ||
+    /^\?\? \.agent-termo\//.test(line) ||
     /^\?\? (?:.*\/)?node_modules\/?$/.test(line),
   );
 }
