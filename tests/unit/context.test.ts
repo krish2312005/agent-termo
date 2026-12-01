@@ -460,6 +460,7 @@ describe('context budgeting and compaction', () => {
     expect(timeline).toContain('NEWEST-CONTEXT');
     expect(timeline).not.toContain('OLD-CONTEXT');
     expect(retainRecentContextText('small context', 1_000, 'project memory', 'head')).toBe('small context');
+    expect(retainRecentContextText('context', 0, 'project memory', 'head')).toBe('');
   });
 
   it('uses a separate retention budget without changing the model input limit', () => {
