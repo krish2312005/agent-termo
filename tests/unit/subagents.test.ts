@@ -10,6 +10,7 @@ import {
   getSubAgent,
   listRunSubAgents,
   listSubAgents,
+  removeSubAgentActivity,
   resetSubAgents,
   resumeSubAgent,
   sanitizeAgentLabel,
@@ -50,6 +51,18 @@ describe('sub-agent registry', () => {
     finishSubAgent(id, 'completed', 'late');
     expect(getSubAgent(id)).toMatchObject({ status: 'failed', error: 'boom' });
     expect(getSubAgent(id)!.tools).toHaveLength(0);
+  });
+
+  it('removes only finished agents when their retained session is evicted', () => {
+    const running = spawnSubAgent('running-agent', 'backend', 'keep working');
+    const finished = spawnSubAgent('finished-agent', 'qa', 'review the change');
+    finishSubAgent(finished, 'completed', 'done');
+
+    removeSubAgentActivity(running);
+    removeSubAgentActivity(finished);
+
+    expect(getSubAgent(running)?.status).toBe('running');
+    expect(getSubAgent(finished)).toBeUndefined();
   });
 
   it('marks a still-running tool as interrupted when the agent ends', () => {
