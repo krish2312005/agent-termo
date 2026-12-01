@@ -114,7 +114,10 @@ export function resolveContextBudget(
  * result. A stopped or crashed run can persist only part of a parallel batch;
  * providers reject that incomplete assistant/tool exchange on the next request.
  */
-export function repairPendingToolCallResults(messages: ConversationMessage[]): number {
+export function repairPendingToolCallResults(
+  messages: ConversationMessage[],
+  options: { normalizeOrphans?: boolean } = {},
+): number {
   let repairedCount = 0;
   const pairedResults = new Set<ConversationMessage>();
   for (let index = 0; index < messages.length; index++) {
@@ -166,6 +169,7 @@ export function repairPendingToolCallResults(messages: ConversationMessage[]): n
     index += ordered.length;
   }
 
+  if (options.normalizeOrphans !== false) {
   // Older compaction versions could retain a tool result after removing the
   // assistant message that declared its tool call. Keep the output as history,
   // but convert it to an ordinary assistant note so providers do not receive
@@ -175,6 +179,7 @@ export function repairPendingToolCallResults(messages: ConversationMessage[]): n
     message.role = 'assistant';
     message.content = '[Recovered orphaned tool output from an earlier interrupted or compacted turn.]\n\n' + message.content;
     repairedCount++;
+  }
   }
   return repairedCount;
 }
@@ -367,7 +372,10 @@ export function prepareConversationForRequest(
   tools?: unknown[],
   options: { aggressive?: boolean } = {},
 ): ContextPreparation {
-  repairPendingToolCallResults(conversation);
+  // Repair assistant tool-call batches first, but keep legacy orphaned tool
+  // output as tool data until after compaction/shortening has had a chance to
+  // archive or truncate it. It is normalized before the request is sent.
+  repairPendingToolCallResults(conversation, { normalizeOrphans: false });
   const budget = resolveContextBudget(model);
   const estimatedBeforeTokens = estimateContextTokens(conversation, tools, model);
   const target = options.aggressive
@@ -394,6 +402,7 @@ export function prepareConversationForRequest(
     working,
     beforeToolShortening > target ? Math.max(2_000, Math.floor(TOOL_MESSAGE_LIMIT * 0.6)) : TOOL_MESSAGE_LIMIT,
   ));
+  repairPendingToolCallResults(working);
   const estimatedAfterTokens = estimateContextTokens(working, tools, model);
   const compacted = Boolean(snapshot || archivedMessages.length);
   if (compacted) conversation.splice(0, conversation.length, ...working);
