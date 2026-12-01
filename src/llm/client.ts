@@ -187,11 +187,11 @@ export class DegenerateModelOutputStreamGuard {
 		}
 
 		let offset = 0;
-		let newline = chunk.indexOf('\\n', offset);
+		let newline = chunk.indexOf('\n', offset);
 		while (newline >= 0) {
 			this.appendLinePart(chunk.slice(offset, newline), true);
 			offset = newline + 1;
-			newline = chunk.indexOf('\\n', offset);
+			newline = chunk.indexOf('\n', offset);
 		}
 		this.appendLinePart(chunk.slice(offset), false);
 		return this.detected;
@@ -200,7 +200,7 @@ export class DegenerateModelOutputStreamGuard {
 	finish(): boolean {
 		if (!this.detected && (this.hasLineContent || this.pendingCarriageReturn)) {
 			if (this.pendingCarriageReturn) {
-				this.currentLineHash.update('\\r');
+				this.currentLineHash.update('\r');
 				this.hasLineContent = true;
 				this.pendingCarriageReturn = false;
 			}
@@ -212,14 +212,14 @@ export class DegenerateModelOutputStreamGuard {
 	private appendLinePart(part: string, endsLine: boolean): void {
 		if (this.pendingCarriageReturn) {
 			if (part.length > 0) {
-				this.currentLineHash.update('\\r');
+				this.currentLineHash.update('\r');
 				this.hasLineContent = true;
 			}
 			if (part.length > 0 || endsLine) this.pendingCarriageReturn = false;
 		}
 
 		let value = part;
-		if (value.endsWith('\\r')) {
+		if (value.endsWith('\r')) {
 			value = value.slice(0, -1);
 			this.pendingCarriageReturn = true;
 		}
