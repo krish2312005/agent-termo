@@ -61,6 +61,21 @@ describe('context budgeting and compaction', () => {
     expect(repairPendingToolCallResults(conversation)).toBe(0);
   });
 
+  it('normalizes legacy orphaned tool outputs even when the request does not need compaction', () => {
+    const conversation: ConversationMessage[] = [
+      message('system', 'System prompt'),
+      message('user', 'Answer a small question.'),
+      message('tool', 'Legacy tool output that must remain available to the model.'),
+    ];
+
+    const result = prepareConversationForRequest(conversation, 'orphan-within-budget-test');
+
+    expect(result.compacted).toBe(false);
+    expect(conversation.some((item) => item.role === 'tool')).toBe(false);
+    expect(conversation.at(-1)?.role).toBe('assistant');
+    expect(conversation.at(-1)?.content).toContain('Legacy tool output that must remain available');
+  });
+
   it('converts historical orphaned tool outputs left by older compaction into assistant history', () => {
     const conversation: ConversationMessage[] = [
       message('system', 'System prompt'),
