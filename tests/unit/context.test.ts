@@ -386,6 +386,46 @@ describe('context budgeting and compaction', () => {
     }
   });
 
+  it('summarizes older failed tool results while retaining the newest failure', () => {
+    const oldFailure = 'Tool: bash:execute\\nStatus: failure\\nError: OLD-FAILURE-DIAGNOSTIC ' + 'a'.repeat(500);
+    const latestFailure = 'Tool: bash:execute\\nStatus: failure\\nError: LATEST-FAILURE-DIAGNOSTIC';
+    const conversation: ConversationMessage[] = [
+      message('system', 'System'),
+      message('user', 'Original task.'),
+      message('assistant', '', {
+        toolCalls: [{ id: 'old-failure', name: 'bash:execute', arguments: { command: 'old-check' } }],
+      }),
+      message('tool', oldFailure, { id: 'old-failure' }),
+    ];
+    for (let index = 0; index < 8; index++) {
+      conversation.push(message('user', 'Intermediate request ' + index + ' ' + 'x'.repeat(2_500)));
+      conversation.push(message('assistant', 'Intermediate response ' + index + ' ' + 'y'.repeat(2_500)));
+    }
+    conversation.push(message('assistant', '', {
+      toolCalls: [{ id: 'latest-failure', name: 'bash:execute', arguments: { command: 'latest-check' } }],
+    }));
+    conversation.push(message('tool', latestFailure, { id: 'latest-failure' }));
+    conversation.push(message('user', 'Fix the latest failure.'));
+
+    const previousWindow = process.env.AGENT_TERMO_CONTEXT_WINDOW;
+    const previousOutput = process.env.AGENT_TERMO_OUTPUT_RESERVE_TOKENS;
+    process.env.AGENT_TERMO_CONTEXT_WINDOW = '4096';
+    process.env.AGENT_TERMO_OUTPUT_RESERVE_TOKENS = '1024';
+    try {
+      const result = prepareConversationForRequest(conversation, 'failure-retention-test');
+      expect(result.compacted).toBe(true);
+      expect(result.archivedMessages.some((item) => item.id === 'old-failure' && item.content === oldFailure)).toBe(true);
+      expect(conversation.some((item) => item.id === 'old-failure')).toBe(false);
+      expect(conversation.some((item) => item.id === 'latest-failure' && item.content === latestFailure)).toBe(true);
+      expect(conversation[0]?.content).toContain('OLD-FAILURE-DIAGNOSTIC');
+    } finally {
+      if (previousWindow === undefined) delete process.env.AGENT_TERMO_CONTEXT_WINDOW;
+      else process.env.AGENT_TERMO_CONTEXT_WINDOW = previousWindow;
+      if (previousOutput === undefined) delete process.env.AGENT_TERMO_OUTPUT_RESERVE_TOKENS;
+      else process.env.AGENT_TERMO_OUTPUT_RESERVE_TOKENS = previousOutput;
+    }
+  });
+
   it('clips oversized latest and failed tool results before sending the next request', () => {
     const failedOutput = 'Tool: bash:execute\\nStatus: failure\\nError: ' + 'x'.repeat(40_000) + 'END-DIAGNOSTIC';
     const conversation: ConversationMessage[] = [
