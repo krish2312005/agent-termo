@@ -1534,6 +1534,7 @@ function disposeDelegatedSessions(): void {
 		session.disposed = true;
 		session.queue.length = 0;
 		session.client.cancelCurrentRequest();
+		session.disposeWorkspaceHandle?.();
 	}
 	delegatedSessions.clear();
 }
