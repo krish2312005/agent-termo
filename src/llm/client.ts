@@ -770,7 +770,7 @@ export class NimClient {
 		onChunk?: (text: string) => void,
 		onToolCallDelta?: (delta: { index: number; name: string; arguments: string; validJson: boolean }) => void,
 		requestOptions: CompletionRequestOptions = {},
-	): AsyncGenerator<{ content: string; toolCalls: ToolCall[] }, void, unknown> {
+	): AsyncGenerator<{ content: string; toolCalls: ToolCall[]; reasoningContent?: string }, void, unknown> {
 		if (this.provider.protocol === 'anthropic') {
 			yield* this.streamAnthropicComplete(messages, tools, onChunk, onToolCallDelta);
 			return;
@@ -930,7 +930,7 @@ export class NimClient {
 		messages: ConversationMessage[],
 		tools?: NIMTool[],
 		requestOptions: CompletionRequestOptions = {},
-	): Promise<{ content: string; toolCalls: ToolCall[] }> {
+	): Promise<{ content: string; toolCalls: ToolCall[]; reasoningContent?: string }> {
 		if (this.provider.protocol === 'anthropic') {
 			let result = { content: '', toolCalls: [] as ToolCall[] };
 			for await (const chunk of this.streamAnthropicComplete(messages, tools)) result = chunk;
