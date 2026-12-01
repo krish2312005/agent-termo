@@ -260,9 +260,11 @@ function collectProtectedMessages(conversation: ConversationMessage[]): Set<Conv
   }
   const tools = conversation.filter((message) => message.role === 'tool');
   if (tools.length > 0) protectedMessages.add(tools[tools.length - 1]!);
-  for (const tool of tools) {
-    if (tool.content.includes('Status: failure')) protectedMessages.add(tool);
-  }
+  // Keep only the newest failed result verbatim. Older failures are summarized and
+  // archived like other historical tool output, preventing repeated failures
+  // from accumulating without bound across a long session.
+  const latestFailure = [...tools].reverse().find((tool) => tool.content.includes('Status: failure'));
+  if (latestFailure) protectedMessages.add(latestFailure);
   // Keep a tool-call assistant message together with all its results whenever
   // any result is protected; moving only the result would create an orphaned
   // tool message and break provider history validation.
@@ -353,12 +355,11 @@ export function compactConversation(
 }
 
 function shortenToolMessages(messages: ConversationMessage[], maxLength = TOOL_MESSAGE_LIMIT): ConversationMessage[] {
-  const protectedMessages = collectProtectedMessages(messages);
   const archived: ConversationMessage[] = [];
   for (const message of messages) {
-    if (message.role !== 'tool' || protectedMessages.has(message) || message.content.length <= maxLength) continue;
+    if (message.role !== 'tool' || message.content.length <= maxLength) continue;
     archived.push({ ...message });
-    const marker = '\n\n[Tool output shortened for context; the full result is saved in the session archive.]\n\n';
+    const marker = '\n\n[Tool output shortened to bound active conversation memory; rerun the tool or read the saved file for full details.]\n\n';
     const sideLength = Math.floor((maxLength - marker.length) / 2);
     message.content = message.content.slice(0, sideLength) + marker + message.content.slice(-sideLength);
   }
@@ -370,7 +371,7 @@ export function prepareConversationForRequest(
   conversation: ConversationMessage[],
   model: string,
   tools?: unknown[],
-  options: { aggressive?: boolean } = {},
+  options: { aggressive?: boolean; retentionBudgetTokens?: number } = {},
 ): ContextPreparation {
   // Repair assistant tool-call batches first, but keep legacy orphaned tool
   // output as tool data until after compaction/shortening has had a chance to
@@ -378,16 +379,31 @@ export function prepareConversationForRequest(
   repairPendingToolCallResults(conversation, { normalizeOrphans: false });
   const budget = resolveContextBudget(model);
   const estimatedBeforeTokens = estimateContextTokens(conversation, tools, model);
+  const retentionBudgetTokens = Number.isSafeInteger(options.retentionBudgetTokens) &&
+    (options.retentionBudgetTokens ?? 0) > 0
+    ? Math.min(options.retentionBudgetTokens!, budget.inputBudgetTokens)
+    : budget.inputBudgetTokens;
   const target = options.aggressive
-    ? Math.floor(budget.inputBudgetTokens * 0.68)
-    : Math.floor(budget.inputBudgetTokens * COMPACTION_TARGET_RATIO);
+    ? Math.floor(retentionBudgetTokens * 0.68)
+    : Math.floor(retentionBudgetTokens * COMPACTION_TARGET_RATIO);
 
-  if (estimatedBeforeTokens <= target) {
-    // Even without compaction, normalize legacy orphaned tool outputs before
-    // the conversation is serialized for the provider.
+  // Clip oversized tool results before sending any request, even when the
+  // overall conversation is still below its compaction threshold. The complete
+  // pre-clipped result is returned for session archiving when the caller uses it.
+  const preShortenedMessages = shortenToolMessages(conversation, TOOL_MESSAGE_LIMIT);
+  const preShortenedIds = new Set(preShortenedMessages.map((message) => message.id));
+  const estimatedAfterPreShortening = estimateContextTokens(conversation, tools, model);
+
+  if (estimatedAfterPreShortening <= target) {
     repairPendingToolCallResults(conversation);
     const estimatedAfterTokens = estimateContextTokens(conversation, tools, model);
-    return { estimatedBeforeTokens, estimatedAfterTokens, budget, compacted: false, archivedMessages: [] };
+    return {
+      estimatedBeforeTokens,
+      estimatedAfterTokens,
+      budget,
+      compacted: preShortenedMessages.length > 0,
+      archivedMessages: preShortenedMessages,
+    };
   }
 
   const turns = groupTurns(conversation.slice(1));
@@ -400,12 +416,17 @@ export function prepareConversationForRequest(
   }
 
   const working = snapshot?.messages ?? conversation.map((message) => ({ ...message }));
-  const archivedMessages = snapshot ? [...snapshot.archivedMessages] : [];
+  const archivedMessages = [
+    ...preShortenedMessages,
+    ...(snapshot?.archivedMessages.filter((message) => !preShortenedIds.has(message.id)) ?? []),
+  ];
   const beforeToolShortening = estimateContextTokens(working, tools, model);
-  archivedMessages.push(...shortenToolMessages(
-    working,
-    beforeToolShortening > target ? Math.max(2_000, Math.floor(TOOL_MESSAGE_LIMIT * 0.6)) : TOOL_MESSAGE_LIMIT,
-  ));
+  if (beforeToolShortening > target) {
+    archivedMessages.push(...shortenToolMessages(
+      working,
+      Math.max(2_000, Math.floor(TOOL_MESSAGE_LIMIT * 0.6)),
+    ));
+  }
   repairPendingToolCallResults(working);
   const estimatedAfterTokens = estimateContextTokens(working, tools, model);
   const compacted = Boolean(snapshot || archivedMessages.length);
