@@ -77,15 +77,20 @@ describe('context budgeting and compaction', () => {
   });
 
   it('converts historical orphaned tool outputs left by older compaction into assistant history', () => {
+    const orphanedOutput = [
+      'Tool: file:read',
+      'Status: success',
+      'Output: important source evidence',
+    ].join('\\n');
     const conversation: ConversationMessage[] = [
       message('system', 'System prompt'),
       message('user', 'Current objective.'),
-      message('tool', 'Tool: file:read\nStatus: success\\nOutput: important source evidence', { id: 'orphaned-call' }),
+      message('tool', orphanedOutput, { id: 'orphaned-call' }),
     ];
 
     expect(repairPendingToolCallResults(conversation)).toBe(1);
     expect(conversation[2]?.role).toBe('assistant');
-    expect(conversation[2]?.content).toBe('Tool: file:read\\nStatus: success\\nOutput: important source evidence');
+    expect(conversation[2]?.content).toBe(orphanedOutput);
     expect(repairPendingToolCallResults(conversation)).toBe(0);
   });
 
