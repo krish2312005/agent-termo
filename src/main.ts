@@ -3232,10 +3232,14 @@ export async function runRepl(projectRoot?: string): Promise<void> {
 					if (!entry) printInfo('Usage: /remember <durable project fact or decision>');
 					else if (entry.length > 4_000) printError('Memory entries must be 4,000 characters or fewer.');
 					else {
-						await appendToMemory(projectRoot, entry);
-						refreshSystemPrompt();
-						persistSession();
-						printSuccess('Saved durable project memory to docs/MEMORY.md.');
+						try {
+							const memoryPath = await appendToMemory(projectRoot, entry);
+							refreshSystemPrompt();
+							persistSession();
+							printSuccess('Saved durable project memory to ' + relative(projectRoot, memoryPath) + '.');
+						} catch (error) {
+							printError(error instanceof Error ? error.message : String(error));
+						}
 					}
 					continue mainLoop;
 				}
