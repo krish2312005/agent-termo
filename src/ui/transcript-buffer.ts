@@ -2,7 +2,7 @@ export const MAX_UI_TRANSCRIPT_ENTRIES = 1_500;
 export const MAX_UI_TRANSCRIPT_CHARACTERS = 4 * 1024 * 1024;
 export const MAX_UI_TRANSCRIPT_ENTRY_CHARACTERS = 128 * 1024;
 
-const TRUNCATION_MARKER = "\n… output truncated in the TUI; full tool/session history is retained …";
+const TRUNCATION_MARKER = "\n… earlier output omitted from the TUI …";
 
 export interface UiTranscriptEntry {
   id: number;
