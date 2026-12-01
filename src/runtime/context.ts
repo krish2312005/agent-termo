@@ -116,6 +116,7 @@ export function resolveContextBudget(
  */
 export function repairPendingToolCallResults(messages: ConversationMessage[]): number {
   let repairedCount = 0;
+  const pairedResults = new Set<ConversationMessage>();
   for (let index = 0; index < messages.length; index++) {
     const assistant = messages[index]!;
     if (assistant.role !== 'assistant' || !assistant.toolCalls?.length) continue;
@@ -131,8 +132,10 @@ export function repairPendingToolCallResults(messages: ConversationMessage[]): n
     const results = new Map<string, ConversationMessage>();
     const orphaned: ConversationMessage[] = [];
     for (const result of existing) {
-      if (callIds.has(result.id) && !results.has(result.id)) results.set(result.id, result);
-      else orphaned.push(result);
+      if (callIds.has(result.id) && !results.has(result.id)) {
+        results.set(result.id, result);
+        pairedResults.add(result);
+      } else orphaned.push(result);
     }
 
     const ordered = assistant.toolCalls.map((call) => results.get(call.id) ?? {
@@ -160,6 +163,17 @@ export function repairPendingToolCallResults(messages: ConversationMessage[]): n
       repairedCount++;
     }
     index += ordered.length;
+  }
+
+  // Older compaction versions could retain a tool result after removing the
+  // assistant message that declared its tool call. Keep the output as history,
+  // but convert it to an ordinary assistant note so providers do not receive
+  // a tool message with no preceding tool-call parent.
+  for (const message of messages) {
+    if (message.role !== 'tool' || pairedResults.has(message)) continue;
+    message.role = 'assistant';
+    message.content = '[Recovered orphaned tool output from an earlier interrupted or compacted turn.]\\n\\n' + message.content;
+    repairedCount++;
   }
   return repairedCount;
 }
