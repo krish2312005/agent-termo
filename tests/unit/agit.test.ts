@@ -103,21 +103,23 @@ describe("Agit Git-native history", () => {
       .toBe("# Generated skill\n");
   });
 
-  it("still blocks modifications to tracked Agent-Termo files", () => {
+  it("continues in the shared workspace when tracked files are already modified", () => {
     const { root } = createRepository();
     const skillFile = join(root, ".agent-termo", "skills", "tracked-skill", "SKILL.md");
     mkdirSync(join(root, ".agent-termo", "skills", "tracked-skill"), { recursive: true });
-    writeFileSync(skillFile, "# Original skill\n", "utf8");
+    writeFileSync(skillFile, "# Original skill\\n", "utf8");
     runGit(root, ["add", ".agent-termo/skills/tracked-skill/SKILL.md"]);
     runGit(root, ["commit", "-m", "Add tracked skill"]);
-    writeFileSync(skillFile, "# Modified skill\n", "utf8");
+    writeFileSync(skillFile, "# Modified skill\\n", "utf8");
 
     const result = beginAgitTask(root, "Use tracked skill", "session-tracked-skill");
 
     expect(result.managed).toBe(false);
-    expect(result.blocked).toBe(true);
-    expect(result.reason).toContain("uncommitted changes");
-    expect(readFileSync(skillFile, "utf8")).toBe("# Modified skill\n");
+    expect(result.blocked).toBeUndefined();
+    expect(result.reason).toContain("shared workspace");
+    expect(runGit(root, ["branch", "--show-current"])).toBe("main");
+    expect(runGit(root, ["status", "--porcelain"])).toContain("M .agent-termo/skills/tracked-skill/SKILL.md");
+    expect(readFileSync(skillFile, "utf8")).toBe("# Modified skill\\n");
   });
 
   it("uses the configured GitHub co-author identity", async () => {
