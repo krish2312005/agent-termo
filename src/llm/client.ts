@@ -3,6 +3,7 @@
 // =============================================================================
 
 import OpenAI from 'openai';
+import { createHash } from 'node:crypto';
 import type { ToolCall, ConversationMessage, ToolDef, TokenUsage } from '../types/index.js';
 import { mergeModels, type ModelInfo } from './models.js';
 import { estimateContextTokens, recordContextTokenUsage, resolveContextBudget } from '../runtime/context.js';
@@ -118,6 +119,18 @@ export function fromWireToolName(name: string): string {
 const RAW_CONTROL_TOKEN = /<\|(?:open|close|sep)\|>/;
 const REPEATED_CLOSING_MESSAGE = /<\|close\|>message<\|sep\|>/g;
 const DEGENERATE_REPEAT_THRESHOLD = 6;
+export const MAX_STREAM_OUTPUT_CHARACTERS = 1_000_000;
+
+function addStreamOutputCharacters(current: number, added: number): number {
+	const total = current + added;
+	if (total > MAX_STREAM_OUTPUT_CHARACTERS) {
+		throw new MalformedModelOutputError(
+			'The model response exceeded Agent-Termo\\'s streaming safety limit of ' +
+			MAX_STREAM_OUTPUT_CHARACTERS.toLocaleString() + ' characters. The response was stopped to protect memory.',
+		);
+	}
+	return total;
+}
 
 /** Non-retryable failure for models that echo raw chat-template tokens as text. */
 export class MalformedModelOutputError extends Error {
@@ -139,6 +152,107 @@ export const MALFORMED_MODEL_OUTPUT_MESSAGE =
  * repetition. Native tool-call markup (`<tool_call>`) does not match the
  * control-token pattern, so legitimate markup is never treated as degenerate.
  */
+const REPEATED_CLOSING_MARKER = '<|close|>message<|sep|>';
+
+/** Incremental detector: line fingerprints avoid joining and rescanning the full response per chunk. */
+export class DegenerateModelOutputStreamGuard {
+	private currentLineHash = createHash('sha256');
+	private previousLineFingerprint = '';
+	private repeatedLineCount = 0;
+	private controlTail = '';
+	private closingTail = '';
+	private closingMarkerCount = 0;
+	private hasControlToken = false;
+	private hasLineContent = false;
+	private pendingCarriageReturn = false;
+	private detected = false;
+
+	push(chunk: string): boolean {
+		if (!chunk || this.detected) return this.detected;
+		const controlScan = this.controlTail + chunk;
+		if (RAW_CONTROL_TOKEN.test(controlScan)) this.hasControlToken = true;
+		this.controlTail = controlScan.slice(-8);
+		if (this.hasControlToken && this.repeatedLineCount >= DEGENERATE_REPEAT_THRESHOLD) {
+			this.detected = true;
+			return true;
+		}
+
+		const closingScan = this.closingTail + chunk;
+		let cursor = 0;
+		let match = closingScan.indexOf(REPEATED_CLOSING_MARKER, cursor);
+		while (match >= 0) {
+			if (match + REPEATED_CLOSING_MARKER.length > this.closingTail.length) this.closingMarkerCount++;
+			cursor = match + REPEATED_CLOSING_MARKER.length;
+			match = closingScan.indexOf(REPEATED_CLOSING_MARKER, cursor);
+		}
+		this.closingTail = closingScan.slice(-(REPEATED_CLOSING_MARKER.length - 1));
+		if (this.hasControlToken && this.closingMarkerCount >= DEGENERATE_REPEAT_THRESHOLD) {
+			this.detected = true;
+			return true;
+		}
+
+		let offset = 0;
+		let newline = chunk.indexOf('\\n', offset);
+		while (newline >= 0) {
+			this.appendLinePart(chunk.slice(offset, newline), true);
+			offset = newline + 1;
+			newline = chunk.indexOf('\\n', offset);
+		}
+		this.appendLinePart(chunk.slice(offset), false);
+		return this.detected;
+	}
+
+	finish(): boolean {
+		if (!this.detected && (this.hasLineContent || this.pendingCarriageReturn)) {
+			if (this.pendingCarriageReturn) {
+				this.currentLineHash.update('\\r');
+				this.hasLineContent = true;
+				this.pendingCarriageReturn = false;
+			}
+			this.recordLine();
+		}
+		return this.detected;
+	}
+
+	private appendLinePart(part: string, endsLine: boolean): void {
+		if (this.pendingCarriageReturn) {
+			if (part.length > 0) {
+				this.currentLineHash.update('\\r');
+				this.hasLineContent = true;
+			}
+			if (part.length > 0 || endsLine) this.pendingCarriageReturn = false;
+		}
+		let value = part;
+		if (value.endsWith('\\r')) {
+			value = value.slice(0, -1);
+			this.pendingCarriageReturn = true;
+		}
+		if (value) {
+			this.currentLineHash.update(value);
+			this.hasLineContent = true;
+		}
+		if (endsLine) {
+			this.pendingCarriageReturn = false;
+			this.recordLine();
+		}
+	}
+
+	private recordLine(): void {
+		if (!this.hasLineContent) {
+			this.previousLineFingerprint = '';
+			this.repeatedLineCount = 0;
+		} else {
+			const fingerprint = this.currentLineHash.digest('hex');
+			if (fingerprint === this.previousLineFingerprint) this.repeatedLineCount++;
+			else this.repeatedLineCount = 1;
+			this.previousLineFingerprint = fingerprint;
+		}
+		this.currentLineHash = createHash('sha256');
+		this.hasLineContent = false;
+		if (this.hasControlToken && this.repeatedLineCount >= DEGENERATE_REPEAT_THRESHOLD) this.detected = true;
+	}
+}
+
 export function isDegenerateModelOutput(text: string): boolean {
 	if (!text || !RAW_CONTROL_TOKEN.test(text)) return false;
 
@@ -714,8 +828,8 @@ export class NimClient {
 				}
 				if (data.type === 'content_block_delta' && data.delta?.type === 'text_delta') {
 					const text = data.delta.text ?? '';
+					outputCharacters = addStreamOutputCharacters(outputCharacters, text.length);
 					content += text;
-					outputCharacters += text.length;
 					this.updateRequestOutputUsage(Math.ceil(outputCharacters / 4));
 					onChunk?.(text);
 				}
@@ -724,8 +838,8 @@ export class NimClient {
 					const call = calls.get(index);
 					if (call) {
 						const partialJson = data.delta.partial_json ?? '';
+						outputCharacters = addStreamOutputCharacters(outputCharacters, partialJson.length);
 						call.arguments += partialJson;
-						outputCharacters += partialJson.length;
 						this.updateRequestOutputUsage(Math.ceil(outputCharacters / 4));
 						let validJson = false;
 						try { JSON.parse(call.arguments); validJson = true; } catch { /* more fragments are arriving */ }
@@ -738,6 +852,9 @@ export class NimClient {
 				const { value, done } = await reader.read();
 				if (done) break;
 				buffer += decoder.decode(value, { stream: true });
+				if (buffer.length > MAX_STREAM_OUTPUT_CHARACTERS) {
+					throw new MalformedModelOutputError('The provider stream exceeded Agent-Termo\\'s buffered-event safety limit.');
+				}
 				let boundary = buffer.indexOf('\\n\\n');
 				while (boundary >= 0) {
 					const event = buffer.slice(0, boundary);
@@ -818,6 +935,7 @@ export class NimClient {
 			});
 
 			const rawChunks: string[] = [];
+			const outputGuard = new DegenerateModelOutputStreamGuard();
 			const reasoningChunks: string[] = [];
 			let hasReasoningContent = false;
 			const textFilter = new ToolCallTextFilter();
@@ -872,19 +990,18 @@ export class NimClient {
 				if (typeof reasoningDelta === 'string') {
 					hasReasoningContent = true;
 					if (reasoningDelta) reasoningChunks.push(reasoningDelta);
-					outputCharacters += reasoningDelta.length;
+					outputCharacters = addStreamOutputCharacters(outputCharacters, reasoningDelta.length);
 					this.updateRequestOutputUsage(Math.ceil(outputCharacters / 4));
 				}
 				const rawContent = delta.content ?? '';
 				if (rawContent) {
-					rawChunks.push(rawContent);
-					outputCharacters += rawContent.length;
-					this.updateRequestOutputUsage(Math.ceil(outputCharacters / 4));
-					const accumulated = rawChunks.join('');
-					if (isDegenerateModelOutput(accumulated)) {
+					outputCharacters = addStreamOutputCharacters(outputCharacters, rawContent.length);
+					if (outputGuard.push(rawContent)) {
 						controller.abort();
 						throw new MalformedModelOutputError(MALFORMED_MODEL_OUTPUT_MESSAGE);
 					}
+					rawChunks.push(rawContent);
+					this.updateRequestOutputUsage(Math.ceil(outputCharacters / 4));
 					const visible = textFilter.push(rawContent);
 					if (visible) emitTextChunk(visible);
 				}
@@ -895,8 +1012,8 @@ export class NimClient {
 						const current = toolCallSnapshots.get(index) ?? { name: '', arguments: '' };
 						current.name += toolCall.function?.name ?? '';
 						const argumentDelta = toolCall.function?.arguments ?? '';
+						outputCharacters = addStreamOutputCharacters(outputCharacters, argumentDelta.length);
 						current.arguments += argumentDelta;
-						outputCharacters += argumentDelta.length;
 						this.updateRequestOutputUsage(Math.ceil(outputCharacters / 4));
 						toolCallSnapshots.set(index, current);
 						let validJson = false;
@@ -909,6 +1026,7 @@ export class NimClient {
 				}
 			}
 
+			if (outputGuard.finish()) throw new MalformedModelOutputError(MALFORMED_MODEL_OUTPUT_MESSAGE);
 			const tailVisible = textFilter.flush();
 			if (tailVisible) emitTextChunk(tailVisible);
 			if (!insideMarkupCall) emitVisible(pendingText);
