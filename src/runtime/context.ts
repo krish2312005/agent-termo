@@ -155,6 +155,7 @@ export function repairPendingToolCallResults(messages: ConversationMessage[]): n
           orphaned.map((result) => result.content).join('\n\n'),
       };
     }
+    for (const result of ordered) pairedResults.add(result);
 
     const alreadyOrdered = existing.length === ordered.length &&
       existing.every((message, resultIndex) => message === ordered[resultIndex]);
