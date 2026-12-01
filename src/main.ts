@@ -346,10 +346,11 @@ async function completeWithContextRecovery(
 	onChunk?: (text: string) => void,
 	onCompacted?: (messages: ConversationMessage[]) => void,
 	requestOptions: CompletionRequestOptions = {},
+	retentionBudgetTokens?: number,
 ): Promise<Awaited<ReturnType<NimClient['complete']>>> {
 	const model = typeof nimClient.getModel === 'function' ? nimClient.getModel() : 'unknown-model';
 	const prepare = (aggressive = false) => {
-		const result = prepareConversationForRequest(messages, model, tools, { aggressive });
+		const result = prepareConversationForRequest(messages, model, tools, { aggressive, retentionBudgetTokens });
 		if (result.archivedMessages.length > 0) {
 			try {
 				onCompacted?.(result.archivedMessages);
@@ -452,6 +453,17 @@ function recordTaskAction(state: TaskState, action: string): void {
  * receive the complete outcome, not a UI-oriented summary that can hide an
  * empty error line or discard stderr/exit status.
  */
+const MAX_MODEL_TOOL_RESULT_CHARACTERS = 32_000;
+const TOOL_RESULT_TRUNCATION_MARKER = '\n\n[Tool output clipped before entering conversation history; rerun the command or read the file for more detail.]\n\n';
+
+function boundModelToolResult(content: string): string {
+	if (content.length <= MAX_MODEL_TOOL_RESULT_CHARACTERS) return content;
+	const available = MAX_MODEL_TOOL_RESULT_CHARACTERS - TOOL_RESULT_TRUNCATION_MARKER.length;
+	const headLength = Math.ceil(available / 2);
+	const tailLength = available - headLength;
+	return content.slice(0, headLength) + TOOL_RESULT_TRUNCATION_MARKER + content.slice(-tailLength);
+}
+
 export function formatToolResultForModel(result: { name?: string; success: boolean } & Partial<Omit<ToolResult, 'name' | 'success'>>): string {
 	const lines = [
 		`Tool: ${result.name ?? 'unknown tool'}`,
@@ -464,7 +476,7 @@ export function formatToolResultForModel(result: { name?: string; success: boole
 		result.output && !result.stdout && !result.stderr ? `Output:\n${result.output}` : '',
 		!result.success ? `Error:\n${result.error?.trim() || 'The tool reported a failure without details.'}` : '',
 	];
-	return lines.filter(Boolean).join('\n');
+	return boundModelToolResult(lines.filter(Boolean).join('\n'));
 }
 
 /**
@@ -974,6 +986,7 @@ async function executeToolWithReview(
 }
 
 const DELEGATED_TIME_BUDGET_MS = 10 * 60 * 1000;
+const DELEGATED_CONTEXT_RETENTION_TOKENS = 128_000;
 
 /**
  * Persistent record of one delegated agent. The same session (client, messages,
@@ -1230,7 +1243,7 @@ async function runDelegatedTurn(session: DelegatedAgentSession, verificationText
 				result = await withEscapeCancellation(delegatedClient, () =>
 					completeWithContextRecovery(delegatedClient, delegatedMessages, delegatedClient.buildToolDefs(session.toolDefs), (chunk) => {
 						if (chunk) appendDelegatedTranscript(session, (agentId) => ({ type: 'assistant.delta', agentId, messageId, text: chunk, at: Date.now() }));
-					}),
+					}, undefined, {}, DELEGATED_CONTEXT_RETENTION_TOKENS),
 					shouldCancel,
 				);
 				appendDelegatedTranscript(session, (agentId) => ({ type: 'assistant.end', agentId, messageId, finalText: result.content, at: Date.now() }));
@@ -1245,7 +1258,7 @@ async function runDelegatedTurn(session: DelegatedAgentSession, verificationText
 				const fallback = await withEscapeCancellation(delegatedClient, () =>
 					completeWithContextRecovery(delegatedClient, delegatedMessages, undefined, (chunk) => {
 						if (chunk) appendDelegatedTranscript(session, (agentId) => ({ type: 'assistant.delta', agentId, messageId: fallbackMessageId, text: chunk, at: Date.now() }));
-					}),
+					}, undefined, {}, DELEGATED_CONTEXT_RETENTION_TOKENS),
 					shouldCancel,
 				);
 				appendDelegatedTranscript(session, (agentId) => ({ type: 'assistant.end', agentId, messageId: fallbackMessageId, finalText: fallback.content, at: Date.now() }));
