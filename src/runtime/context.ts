@@ -169,7 +169,7 @@ export function estimateContextTokens(messages: ConversationMessage[], tools?: u
   let structuredCharacters = 0;
   let framingTokens = 0;
   for (const message of messages) {
-    textCharacters += message.content.length;
+    textCharacters += message.content.length + (message.reasoningContent?.length ?? 0);
     framingTokens += 8;
     if (message.toolCalls?.length) {
       structuredCharacters += JSON.stringify(message.toolCalls).length;
