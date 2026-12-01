@@ -297,8 +297,7 @@ export function beginAgitTask(projectPath: string, prompt: string, sessionId: st
   if (!isClean(root)) {
     return {
       managed: false,
-      reason: "The working tree has uncommitted changes. Commit or preserve them before starting an Agent-Termo coding task.",
-      blocked: true,
+      reason: "The working tree has uncommitted changes. Agent-Termo will leave them untouched and continue in the shared workspace; commit or stash them later to enable isolated Agit worktrees.",
     };
   }
 
