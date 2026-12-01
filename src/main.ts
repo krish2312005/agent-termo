@@ -1731,11 +1731,22 @@ export async function runToolLoop(
 					}
 					execution = { toolResult: result, applied: false };
 				} else {
-					execution = tc.name === 'agent:delegate'
-						? { toolResult: await runDelegatedAgent(projectRoot, tc, nimClient, input, permissionMode, allowedCommands, taskState, getCheckpointId, parentContextExcerpt(conversation)), applied: false }
-						: await executeToolWithReview(tc.name, tc.arguments, projectRoot, input, permissionMode, allowedCommands, (waiting) => {
-							setMainAgentState({ status: waiting ? 'waiting' : 'running', activity: waiting ? 'waiting for your approval' : 'working' });
-						}, getCheckpointId, { requester: MAIN_AGENT_ID, shouldAbort: () => mainStopRequested });
+					try {
+						execution = tc.name === 'agent:delegate'
+							? { toolResult: await runDelegatedAgent(projectRoot, tc, nimClient, input, permissionMode, allowedCommands, taskState, getCheckpointId, parentContextExcerpt(conversation)), applied: false }
+							: await executeToolWithReview(tc.name, tc.arguments, projectRoot, input, permissionMode, allowedCommands, (waiting) => {
+								setMainAgentState({ status: waiting ? 'waiting' : 'running', activity: waiting ? 'waiting for your approval' : 'working' });
+							}, getCheckpointId, { requester: MAIN_AGENT_ID, shouldAbort: () => mainStopRequested });
+					} catch (error) {
+						execution = {
+							toolResult: {
+								name: tc.name,
+							success: false,
+							error: error instanceof Error ? error.message : String(error),
+							},
+							applied: false,
+						};
+					}
 				}
 				events.publish({ type: 'tool.completed', sessionId, turnId, toolCallId: tc.id, name: tc.name, success: execution.toolResult.success, at: Date.now() });
 				executions.push(execution);
