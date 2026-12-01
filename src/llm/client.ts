@@ -136,7 +136,7 @@ function addStreamOutputCharacters(current: number, added: number): number {
 	const total = current + added;
 	if (total > MAX_STREAM_OUTPUT_CHARACTERS) {
 		throw new MalformedModelOutputError(
-			'The model response exceeded Agent-Termo\\'s streaming safety limit of ' +
+			'The model response exceeded Agent-Termo\'s streaming safety limit of ' +
 			MAX_STREAM_OUTPUT_CHARACTERS.toLocaleString() + ' characters. The response was stopped to protect memory.',
 		);
 	}
@@ -862,14 +862,14 @@ export class NimClient {
 				if (done) break;
 				buffer += decoder.decode(value, { stream: true });
 				if (buffer.length > MAX_STREAM_OUTPUT_CHARACTERS) {
-					throw new MalformedModelOutputError('The provider stream exceeded Agent-Termo\\'s buffered-event safety limit.');
+					throw new MalformedModelOutputError('The provider stream exceeded Agent-Termo\'s buffered-event safety limit.');
 				}
-				let boundary = buffer.indexOf('\\n\\n');
+				let boundary = buffer.indexOf('\n\n');
 				while (boundary >= 0) {
 					const event = buffer.slice(0, boundary);
 					buffer = buffer.slice(boundary + 2);
 					if (event.trim()) processEvent(event);
-					boundary = buffer.indexOf('\\n\\n');
+					boundary = buffer.indexOf('\n\n');
 				}
 			}
 			buffer += decoder.decode();
