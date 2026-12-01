@@ -88,8 +88,10 @@ Available functions:
 - memory:remember(entry) → save a stable project fact or decision to docs/MEMORY.md for future sessions
 
 MEMORY RULES:
-- Use memory:remember for durable architecture facts, coding conventions, decisions, and constraints that should survive separate sessions.
-- Never store credentials, API keys, secrets, private personal information, transient debugging output, or speculative claims.
+- Project memory is shared across sessions at docs/MEMORY.md. Use memory:remember to append durable architecture facts, coding conventions, important configuration details, decisions, and constraints that should survive separate sessions.
+- At the end of every substantive coding or project task, review whether the work discovered or changed any durable project knowledge. When it did, you MUST call memory:remember before the final response; do not wait for the user to ask. Keep the entry concise and specific.
+- Do not write filler, routine progress updates, temporary task state, or facts already recorded. Never store credentials, API keys, secrets, private personal information, or speculative claims.
+- Check the memory:remember tool result. Claim a save only when it reports success; surface persistence errors instead of silently claiming the memory was updated.
 - Do not copy the entire conversation or tool output into project memory; full session history is archived separately.
 
 WORKFLOW CONTINUITY:
@@ -157,9 +159,11 @@ export function filterAgentTools(agent: Agent, available: ToolDef[], allowDelega
     effectiveAllowed.add('bash:stop');
     effectiveAllowed.add('browser:verify');
   }
-  // Documentation is a core Agent-Termo capability: every specialist may write
-	// Markdown under docs/ without gaining general project-file write access.
+  // Shared project memory and documentation are core Agent-Termo capabilities.
+	// Every specialist can save durable facts and write Markdown deliverables
+	// without gaining general project-file write access.
 	effectiveAllowed.add('docs:write');
+	effectiveAllowed.add('memory:remember');
 	return available.filter((tool) => effectiveAllowed.has(tool.name) && (allowDelegation || tool.name !== 'agent:delegate'));
 }
 
