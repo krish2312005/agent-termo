@@ -86,6 +86,40 @@ describe("Agit Git-native history", () => {
     expect(runGit(root, ["rev-parse", "main"])).toBe(initial);
   });
 
+  it("allows newly generated Agent-Termo skill files and preserves them for checkpointing", async () => {
+    const { root } = createRepository();
+    const skillFile = join(root, ".agent-termo", "skills", "generated-skill", "SKILL.md");
+    mkdirSync(join(root, ".agent-termo", "skills", "generated-skill"), { recursive: true });
+    writeFileSync(skillFile, "# Generated skill\\n", "utf8");
+
+    const started = beginAgitTask(root, "Use generated skill", "session-generated-skill");
+
+    expect(started.managed).toBe(true);
+    expect(existsSync(skillFile)).toBe(true);
+
+    const commit = await commitAgitWorkspace(root, "Preserve generated skill", { messages: [] });
+    expect(commit?.subject).toBe("[MAIN] Preserve generated skill");
+    expect(showAgitFile(root, commit!.hash, ".agent-termo/skills/generated-skill/SKILL.md"))
+      .toBe("# Generated skill\\n");
+  });
+
+  it("still blocks modifications to tracked Agent-Termo files", () => {
+    const { root } = createRepository();
+    const skillFile = join(root, ".agent-termo", "skills", "tracked-skill", "SKILL.md");
+    mkdirSync(join(root, ".agent-termo", "skills", "tracked-skill"), { recursive: true });
+    writeFileSync(skillFile, "# Original skill\\n", "utf8");
+    runGit(root, ["add", ".agent-termo/skills/tracked-skill/SKILL.md"]);
+    runGit(root, ["commit", "-m", "Add tracked skill"]);
+    writeFileSync(skillFile, "# Modified skill\\n", "utf8");
+
+    const result = beginAgitTask(root, "Use tracked skill", "session-tracked-skill");
+
+    expect(result.managed).toBe(false);
+    expect(result.blocked).toBe(true);
+    expect(result.reason).toContain("uncommitted changes");
+    expect(readFileSync(skillFile, "utf8")).toBe("# Modified skill\\n");
+  });
+
   it("uses the configured GitHub co-author identity", async () => {
     const { root } = createRepository();
     beginAgitTask(root, "Configure co-author", "session-coauthor");
