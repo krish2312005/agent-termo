@@ -446,6 +446,17 @@ describe('context budgeting and compaction', () => {
     expect(conversation.at(-1)?.content).toContain('END-DIAGNOSTIC');
   });
 
+  it('bounds prompt-injected project context while retaining the newest entries', () => {
+    const content = 'OLD-CONTEXT ' + 'x'.repeat(2_000) + ' NEWEST-CONTEXT';
+    const bounded = retainRecentContextText(content, 1_000, 'project timeline');
+
+    expect(bounded.length).toBe(1_000);
+    expect(bounded).toContain('Earlier project timeline omitted');
+    expect(bounded).toContain('NEWEST-CONTEXT');
+    expect(bounded).not.toContain('OLD-CONTEXT');
+    expect(retainRecentContextText('small context', 1_000, 'project memory')).toBe('small context');
+  });
+
   it('uses a separate retention budget without changing the model input limit', () => {
     const conversation: ConversationMessage[] = [message('system', 'System prompt')];
     for (let index = 0; index < 18; index++) {
