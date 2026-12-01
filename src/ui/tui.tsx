@@ -873,6 +873,12 @@ function App() {
     for (const id of [...drafts.keys()]) {
       if (!present.has(id)) drafts.delete(id);
     }
+    for (const id of scrollPositions.keys()) {
+      if (!present.has(id)) scrollPositions.delete(id);
+    }
+    for (const id of atBottomByAgent.keys()) {
+      if (!present.has(id)) atBottomByAgent.delete(id);
+    }
     syncLiveTicker(nodes);
   });
   onCleanup(offWorkspace);
