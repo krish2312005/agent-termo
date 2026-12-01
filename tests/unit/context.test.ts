@@ -45,7 +45,7 @@ describe('context budgeting and compaction', () => {
           { id: 'call-test', name: 'bash:execute', arguments: { command: 'bun test' } },
         ],
       }),
-      message('tool', 'Tool: file:read\nStatus: success\\nOutput: source', { id: 'call-read' }),
+      message('tool', 'Tool: file:read\nStatus: success\nOutput: source', { id: 'call-read' }),
       message('user', 'Continue from the interrupted run.'),
     ];
 
@@ -81,7 +81,7 @@ describe('context budgeting and compaction', () => {
       'Tool: file:read',
       'Status: success',
       'Output: important source evidence',
-    ].join('\\n');
+    ].join('\n');
     const conversation: ConversationMessage[] = [
       message('system', 'System prompt'),
       message('user', 'Current objective.'),
@@ -387,8 +387,8 @@ describe('context budgeting and compaction', () => {
   });
 
   it('summarizes older failed tool results while retaining the newest failure', () => {
-    const oldFailure = 'Tool: bash:execute\\nStatus: failure\\nError: OLD-FAILURE-DIAGNOSTIC ' + 'a'.repeat(500);
-    const latestFailure = 'Tool: bash:execute\\nStatus: failure\\nError: LATEST-FAILURE-DIAGNOSTIC';
+    const oldFailure = 'Tool: bash:execute\nStatus: failure\nError: OLD-FAILURE-DIAGNOSTIC ' + 'a'.repeat(500);
+    const latestFailure = 'Tool: bash:execute\nStatus: failure\nError: LATEST-FAILURE-DIAGNOSTIC';
     const conversation: ConversationMessage[] = [
       message('system', 'System'),
       message('user', 'Original task.'),
@@ -427,7 +427,7 @@ describe('context budgeting and compaction', () => {
   });
 
   it('clips oversized latest and failed tool results before sending the next request', () => {
-    const failedOutput = 'Tool: bash:execute\\nStatus: failure\\nError: ' + 'x'.repeat(40_000) + 'END-DIAGNOSTIC';
+    const failedOutput = 'Tool: bash:execute\nStatus: failure\nError: ' + 'x'.repeat(40_000) + 'END-DIAGNOSTIC';
     const conversation: ConversationMessage[] = [
       message('system', 'System'),
       message('user', 'Run the failing command.'),
