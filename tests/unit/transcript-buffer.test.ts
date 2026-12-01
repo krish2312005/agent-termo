@@ -33,7 +33,7 @@ describe('bounded UI transcript buffer', () => {
   it('clips one oversized entry instead of retaining the entire output in the TUI', () => {
     const bounded = appendBoundedUiEntries([], entries(1, MAX_UI_TRANSCRIPT_ENTRY_CHARACTERS + 10));
     expect(bounded[0]?.content.length).toBeLessThanOrEqual(MAX_UI_TRANSCRIPT_ENTRY_CHARACTERS);
-    expect(bounded[0]?.content).toContain('output truncated in the TUI');
+    expect(bounded[0]?.content).toContain('earlier output omitted from the TUI');
   });
 
   it('bounds streamed appends and trims old entries when the total cap is reached', () => {
