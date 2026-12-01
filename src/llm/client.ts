@@ -180,13 +180,13 @@ export class DegenerateModelOutputStreamGuard {
 		}
 
 		let offset = 0;
-		let newline = chunk.indexOf('\\n', offset);
+		let newline = chunk.indexOf('\n', offset);
 		while (newline >= 0) {
 			this.currentLine += chunk.slice(offset, newline);
-			this.recordLine(this.currentLine.endsWith('\\r') ? this.currentLine.slice(0, -1) : this.currentLine);
+			this.recordLine(this.currentLine.endsWith('\r') ? this.currentLine.slice(0, -1) : this.currentLine);
 			this.currentLine = '';
 			offset = newline + 1;
-			newline = chunk.indexOf('\\n', offset);
+			newline = chunk.indexOf('\n', offset);
 		}
 		this.currentLine += chunk.slice(offset);
 		return this.detected;
@@ -194,7 +194,7 @@ export class DegenerateModelOutputStreamGuard {
 
 	finish(): boolean {
 		if (!this.detected && this.currentLine) {
-			this.recordLine(this.currentLine.endsWith('\\r') ? this.currentLine.slice(0, -1) : this.currentLine);
+			this.recordLine(this.currentLine.endsWith('\r') ? this.currentLine.slice(0, -1) : this.currentLine);
 			this.currentLine = '';
 		}
 		return this.detected;
