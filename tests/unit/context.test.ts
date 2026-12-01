@@ -446,15 +446,20 @@ describe('context budgeting and compaction', () => {
     expect(conversation.at(-1)?.content).toContain('END-DIAGNOSTIC');
   });
 
-  it('bounds prompt-injected project context while retaining the newest entries', () => {
+  it('keeps the project memory head and the timeline tail within bounded prompts', () => {
     const content = 'OLD-CONTEXT ' + 'x'.repeat(2_000) + ' NEWEST-CONTEXT';
-    const bounded = retainRecentContextText(content, 1_000, 'project timeline');
+    const memory = retainRecentContextText(content, 1_000, 'project memory', 'head');
+    const timeline = retainRecentContextText(content, 1_000, 'project timeline', 'tail');
 
-    expect(bounded.length).toBe(1_000);
-    expect(bounded).toContain('Earlier project timeline omitted');
-    expect(bounded).toContain('NEWEST-CONTEXT');
-    expect(bounded).not.toContain('OLD-CONTEXT');
-    expect(retainRecentContextText('small context', 1_000, 'project memory')).toBe('small context');
+    expect(memory.length).toBe(1_000);
+    expect(memory).toContain('OLD-CONTEXT');
+    expect(memory).toContain('Later project memory omitted');
+    expect(memory).not.toContain('NEWEST-CONTEXT');
+    expect(timeline.length).toBe(1_000);
+    expect(timeline).toContain('Earlier project timeline omitted');
+    expect(timeline).toContain('NEWEST-CONTEXT');
+    expect(timeline).not.toContain('OLD-CONTEXT');
+    expect(retainRecentContextText('small context', 1_000, 'project memory', 'head')).toBe('small context');
   });
 
   it('uses a separate retention budget without changing the model input limit', () => {
