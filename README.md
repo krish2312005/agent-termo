@@ -77,7 +77,6 @@ Agent-Termo is designed around a reviewable workflow: file changes can be previe
 | **Git & Agent Version Management** | Create per-task branches, record main-agent and sub-agent commits, and attribute automated commits to the developer plus Agent-Termo. |
 | **Custom Agents** | Define project-specific specialist agents with Markdown files. |
 | **Agent Delegation** | Delegate focused work to specialist agents and review their results. |
-| **TERMO OMNIA** | Run outcome-driven engineering with persistent execution records, tool evidence, lifecycle controls, and an honest proof report. |
 | **Custom Slash Commands** | Save reusable project workflows as Markdown commands. |
 | **Project Memory** | Maintain shared project context and a chronological project timeline. |
 | **Task Continuity** | Resume an interrupted task with its conversation and tool history. |
@@ -214,25 +213,6 @@ Do not commit your .env file or share your API key.
 
 ---
 
-## TERMO OMNIA
-
-TERMO OMNIA is an incremental outcome-driven workflow built on Agent-Termo's existing agent loop, tools, permissions, checkpoints, and specialist agents.
-
-~~~text
-/omnia Build a project management application
-/omnia status
-/omnia report
-/omnia resume
-/omnia stop
-~~~
-
-Run records are stored under `.agent-termo/omnia/runs/`; terminal reports are written to `.agent-termo/omnia/reports/<run-id>.md`. Execution evidence is collected from the existing Agent-Termo tool and approval pipeline.
-
-**Verification integrity:** a separate verifier request reviews each requirement against recorded evidence and final file excerpts. The runtime accepts a verified result only when the cited evidence exists, succeeded, and matches the requirement's verification strategy. A generic passing build or test cannot prove unrelated behavior. Subjective requirements remain unverified for human review. This model-assisted review is not a formal proof or a guarantee that the application is defect-free.
-
-If requirements remain unverified, OMNIA can run up to two targeted repair attempts through the existing tools and permission pipeline, then repeat verification. The repair budget is persisted and is not reset by restarting the CLI. Terminal runs generate a Markdown report containing requirement decisions, evidence IDs, command outputs, repair count, summary, and blockers. Common API-key and token patterns are redacted from persisted evidence.
-
-Use `/omnia dashboard` to open live mission control (also opens automatically when a run starts or resumes). Press `R` to refresh, use arrow keys to navigate the requirements and evidence, and press `Esc` to return to the composer. Use `/omnia report [run-id]` to inspect its report.
 
 ---
 
