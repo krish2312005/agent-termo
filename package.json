@@ -1,6 +1,6 @@
 {
   "name": "agent-termo",
-  "version": "3.0.1",
+  "version": "3.0.2",
   "description": "Terminal-based AI coding agent that replicates Claude Code experience",
   "type": "module",
   "main": "dist/cli.js",
