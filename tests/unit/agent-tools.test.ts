@@ -13,6 +13,7 @@ describe('agent documentation tool access', () => {
 		const names = filterAgentTools(reviewer, TOOL_DEFINITIONS).map((tool) => tool.name);
 
 		expect(names).toContain('docs:write');
+		expect(names).toContain('memory:remember');
 		expect(names).toContain('file:read');
 		expect(names).not.toContain('file:write');
 		expect(names).not.toContain('agent:delegate');

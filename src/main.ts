@@ -51,7 +51,7 @@ import { commandApprovalKey, isCommandApprovalRequired, loadAllowedCommands, sav
 import { verifyCompletionWithChecks, formatIssues, type RanCheck } from './runtime/verify.js';
 import { runProjectChecks } from './runtime/checks.js';
 import { appendSessionArchive, createSession, forkSession, listSessions, loadLatestSession, loadSession, saveSession, searchSessionHistory, type StoredSession } from './runtime/sessions.js';
-import { compactConversation, estimateContextTokens, isContextWindowError, parseContextWindowTokens, prepareConversationForRequest, resolveContextBudget } from './runtime/context.js';
+import { compactConversation, estimateContextTokens, isContextWindowError, parseContextWindowTokens, prepareConversationForRequest, resolveContextBudget, retainRecentContextText } from './runtime/context.js';
 import { formatContextBar } from './runtime/context-display.js';
 import { listTerminalSessions, stopTerminalSession } from './runtime/terminal-sessions.js';
 import { getGitCommitDetails, getGitFileDiff, getGitHubSummary, loadGitDashboardData, loadGitSnapshot, runGitBranchAction } from './runtime/git-graph.js';
@@ -346,10 +346,11 @@ async function completeWithContextRecovery(
 	onChunk?: (text: string) => void,
 	onCompacted?: (messages: ConversationMessage[]) => void,
 	requestOptions: CompletionRequestOptions = {},
+	retentionBudgetTokens?: number,
 ): Promise<Awaited<ReturnType<NimClient['complete']>>> {
 	const model = typeof nimClient.getModel === 'function' ? nimClient.getModel() : 'unknown-model';
 	const prepare = (aggressive = false) => {
-		const result = prepareConversationForRequest(messages, model, tools, { aggressive });
+		const result = prepareConversationForRequest(messages, model, tools, { aggressive, retentionBudgetTokens });
 		if (result.archivedMessages.length > 0) {
 			try {
 				onCompacted?.(result.archivedMessages);
@@ -448,10 +449,21 @@ function recordTaskAction(state: TaskState, action: string): void {
 }
 
 /**
- * Keep tool execution and model conversation formats separate. The model must
- * receive the complete outcome, not a UI-oriented summary that can hide an
- * empty error line or discard stderr/exit status.
+ * Keep tool execution and model conversation formats separate. Preserve the
+ * command, exit status, stdout/stderr labels, and failure diagnostics, but clip
+ * oversized payloads before they enter retained conversation history.
  */
+const MAX_MODEL_TOOL_RESULT_CHARACTERS = 32_000;
+const TOOL_RESULT_TRUNCATION_MARKER = '\n\n[Tool output clipped before entering conversation history; rerun the command or read the file for more detail.]\n\n';
+
+function boundModelToolResult(content: string): string {
+	if (content.length <= MAX_MODEL_TOOL_RESULT_CHARACTERS) return content;
+	const available = MAX_MODEL_TOOL_RESULT_CHARACTERS - TOOL_RESULT_TRUNCATION_MARKER.length;
+	const headLength = Math.ceil(available / 2);
+	const tailLength = available - headLength;
+	return content.slice(0, headLength) + TOOL_RESULT_TRUNCATION_MARKER + content.slice(-tailLength);
+}
+
 export function formatToolResultForModel(result: { name?: string; success: boolean } & Partial<Omit<ToolResult, 'name' | 'success'>>): string {
 	const lines = [
 		`Tool: ${result.name ?? 'unknown tool'}`,
@@ -464,7 +476,7 @@ export function formatToolResultForModel(result: { name?: string; success: boole
 		result.output && !result.stdout && !result.stderr ? `Output:\n${result.output}` : '',
 		!result.success ? `Error:\n${result.error?.trim() || 'The tool reported a failure without details.'}` : '',
 	];
-	return lines.filter(Boolean).join('\n');
+	return boundModelToolResult(lines.filter(Boolean).join('\n'));
 }
 
 /**
@@ -974,6 +986,7 @@ async function executeToolWithReview(
 }
 
 const DELEGATED_TIME_BUDGET_MS = 10 * 60 * 1000;
+const DELEGATED_CONTEXT_RETENTION_TOKENS = 128_000;
 
 /**
  * Persistent record of one delegated agent. The same session (client, messages,
@@ -982,6 +995,8 @@ const DELEGATED_TIME_BUDGET_MS = 10 * 60 * 1000;
  */
 interface DelegatedAgentSession {
 	id: string;
+	/** UUID used to persist full messages removed from the active context. */
+	archiveSessionId: string;
 	agentName: string;
 	task: string;
 	parentId: string;
@@ -1230,7 +1245,7 @@ async function runDelegatedTurn(session: DelegatedAgentSession, verificationText
 				result = await withEscapeCancellation(delegatedClient, () =>
 					completeWithContextRecovery(delegatedClient, delegatedMessages, delegatedClient.buildToolDefs(session.toolDefs), (chunk) => {
 						if (chunk) appendDelegatedTranscript(session, (agentId) => ({ type: 'assistant.delta', agentId, messageId, text: chunk, at: Date.now() }));
-					}),
+					}, (messages) => appendSessionArchive(projectRoot, session.archiveSessionId, messages), {}, DELEGATED_CONTEXT_RETENTION_TOKENS),
 					shouldCancel,
 				);
 				appendDelegatedTranscript(session, (agentId) => ({ type: 'assistant.end', agentId, messageId, finalText: result.content, at: Date.now() }));
@@ -1245,7 +1260,7 @@ async function runDelegatedTurn(session: DelegatedAgentSession, verificationText
 				const fallback = await withEscapeCancellation(delegatedClient, () =>
 					completeWithContextRecovery(delegatedClient, delegatedMessages, undefined, (chunk) => {
 						if (chunk) appendDelegatedTranscript(session, (agentId) => ({ type: 'assistant.delta', agentId, messageId: fallbackMessageId, text: chunk, at: Date.now() }));
-					}),
+					}, (messages) => appendSessionArchive(projectRoot, session.archiveSessionId, messages), {}, DELEGATED_CONTEXT_RETENTION_TOKENS),
 					shouldCancel,
 				);
 				appendDelegatedTranscript(session, (agentId) => ({ type: 'assistant.end', agentId, messageId: fallbackMessageId, finalText: fallback.content, at: Date.now() }));
@@ -1399,7 +1414,7 @@ async function runDelegatedTurn(session: DelegatedAgentSession, verificationText
 			id: session.toolCallId,
 			name: session.toolName,
 			success: true,
-			output: `[${session.agentName}]\n${output}\n\nWork report: ${session.workReportPath}\nActivity log: ${activityPath}`,
+			output: `[${session.agentName}]\n${output}\n\nWork report: ${session.workReportPath}\nActivity log: ${activityPath}\nConversation archive (created when compaction occurs): .agent-termo/sessions/${session.archiveSessionId}.archive.jsonl`,
 			durationMs: Date.now() - started,
 		};
 	} catch (error) {
@@ -1508,8 +1523,8 @@ async function runDelegatedAgent(
 	delegatedClient.setModel(nimClient.getModel());
 	delegatedClient.setThinkingCapacity(nimClient.getThinkingCapacity());
 	const [projectMemory, projectTimeline] = await Promise.all([
-		loadMemory(projectRoot),
-		loadTimeline(projectRoot),
+		loadMemory(projectRoot).then((content) => retainRecentContextText(content, 25_000, 'project memory', 'head')),
+		loadTimeline(projectRoot).then((content) => retainRecentContextText(content, 15_000, 'project timeline')),
 	]);
 	const delegatedMessages: ConversationMessage[] = [
 		{ id: crypto.randomUUID(), role: 'system', content: buildSystemPrompt(projectMemory, projectTimeline, workspaceRoot, agent.systemPrompt, [], loadTermoInstructions(projectRoot), loadSkillCatalogPrompt(projectRoot)), timestamp: new Date(), agent: agent.name },
@@ -1529,6 +1544,7 @@ async function runDelegatedAgent(
 	const delegatedToolDefs = filterAgentTools(agent, [...TOOL_DEFINITIONS, ...getMcpToolDefinitions()]);
 	const session: DelegatedAgentSession = {
 		id: subId,
+		archiveSessionId: crypto.randomUUID(),
 		agentName: agent.name,
 		task,
 		parentId: MAIN_AGENT_ID,
@@ -2498,8 +2514,8 @@ export async function runRepl(projectRoot?: string): Promise<void> {
 	let includeSessionHistory = false;
 	const buildSessionPrompt = (): string => {
 		// Project docs and skill catalogs are loaded only for a task that needs them.
-		const memory = includeProjectContext ? loadMemorySync(projectRoot) : '';
-		const timeline = includeProjectContext ? loadTimelineSync(projectRoot) : '';
+		const memory = includeProjectContext ? retainRecentContextText(loadMemorySync(projectRoot), 25_000, 'project memory', 'head') : '';
+		const timeline = includeProjectContext ? retainRecentContextText(loadTimelineSync(projectRoot), 15_000, 'project timeline') : '';
 		const memoryContext = includeSessionHistory ? loadSessionLogContext(projectRoot, 6_000) : '';
 		let prompt = buildSystemPrompt(
 			memory,
@@ -3216,10 +3232,14 @@ export async function runRepl(projectRoot?: string): Promise<void> {
 					if (!entry) printInfo('Usage: /remember <durable project fact or decision>');
 					else if (entry.length > 4_000) printError('Memory entries must be 4,000 characters or fewer.');
 					else {
-						await appendToMemory(projectRoot, entry);
-						refreshSystemPrompt();
-						persistSession();
-						printSuccess('Saved durable project memory to docs/MEMORY.md.');
+						try {
+							const memoryPath = await appendToMemory(projectRoot, entry);
+							refreshSystemPrompt();
+							persistSession();
+							printSuccess('Saved durable project memory to ' + relative(projectRoot, memoryPath) + '.');
+						} catch (error) {
+							printError(error instanceof Error ? error.message : String(error));
+						}
 					}
 					continue mainLoop;
 				}

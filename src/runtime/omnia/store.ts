@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type {
   OmniaEvidence,
@@ -25,6 +25,33 @@ const MAX_GOAL_LENGTH = 20_000;
 const MAX_REQUIREMENTS = 12;
 const MAX_EVIDENCE = 500;
 const MAX_EVIDENCE_TEXT = 2_000;
+
+interface LatestRunCacheEntry {
+  id: string;
+  directoryMtimeMs: number;
+}
+
+const MAX_LATEST_RUN_CACHE_ENTRIES = 32;
+const latestRunCache = new Map<string, LatestRunCacheEntry>();
+
+/** Remember the most recently persisted run so evidence writes do not scan run history. */
+function rememberLatestRun(projectRoot: string, id: string): void {
+  const root = resolve(projectRoot);
+  try {
+    latestRunCache.delete(root);
+    latestRunCache.set(root, {
+      id,
+      directoryMtimeMs: statSync(RUNS_DIRECTORY(root)).mtimeMs,
+    });
+    while (latestRunCache.size > MAX_LATEST_RUN_CACHE_ENTRIES) {
+      const oldest = latestRunCache.keys().next().value;
+      if (oldest === undefined) break;
+      latestRunCache.delete(oldest);
+    }
+  } catch {
+    latestRunCache.delete(root);
+  }
+}
 
 type OmniaRunListener = (run: OmniaRun) => void;
 const runListeners = new Map<string, Set<OmniaRunListener>>();
@@ -222,6 +249,7 @@ function persistRun(projectRoot: string, run: OmniaRun): void {
     mode: 0o600,
   });
   renameSync(temporaryPath, path);
+  rememberLatestRun(projectRoot, run.id);
   notifyOmniaRun(projectRoot, run);
 }
 
@@ -254,14 +282,43 @@ export function loadOmniaRun(projectRoot: string, id: string): OmniaRun | undefi
 }
 
 export function getLatestOmniaRun(projectRoot: string): OmniaRun | undefined {
-  const directory = RUNS_DIRECTORY(projectRoot);
-  if (!existsSync(directory)) return undefined;
+  const root = resolve(projectRoot);
+  const directory = RUNS_DIRECTORY(root);
+  if (!existsSync(directory)) {
+    latestRunCache.delete(root);
+    return undefined;
+  }
+
+  let directoryMtimeMs: number;
+  try {
+    directoryMtimeMs = statSync(directory).mtimeMs;
+  } catch {
+    latestRunCache.delete(root);
+    return undefined;
+  }
+
+  const cached = latestRunCache.get(root);
+  if (cached?.directoryMtimeMs === directoryMtimeMs) {
+    // Refresh LRU order. The cached run itself is still read from disk so the
+    // persisted file remains the source of truth.
+    latestRunCache.delete(root);
+    latestRunCache.set(root, cached);
+    const run = loadOmniaRun(root, cached.id);
+    if (run) return run;
+    latestRunCache.delete(root);
+  }
+
+  // A cold cache or changed run directory may contain a newer run. Scan the
+  // history once, then reuse the selected id until the directory changes.
   const runs = readdirSync(directory)
     .filter((file) => file.endsWith(".json") && RUN_ID_PATTERN.test(file.slice(0, -5)))
-    .map((file) => loadOmniaRun(projectRoot, file.slice(0, -5)))
+    .map((file) => loadOmniaRun(root, file.slice(0, -5)))
     .filter((run): run is OmniaRun => run !== undefined)
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  return runs[0];
+  const latest = runs[0];
+  if (latest) rememberLatestRun(root, latest.id);
+  else latestRunCache.delete(root);
+  return latest;
 }
 
 export function getActiveOmniaRun(projectRoot: string): OmniaRun | undefined {

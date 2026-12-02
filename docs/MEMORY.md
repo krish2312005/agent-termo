@@ -84,7 +84,7 @@ This document tracks the project's memory and context for all agents to ensure c
 
 ## Reliability fixes applied this build flow (2026-11-23)
 
-1. **Context auto-compaction** (`src/runtime/context.ts`): trigger changed from 85% of the input budget to the reserved input budget itself; a deterministic `collectProtectedMessages` keeps the system prompt, original objective, current goal, most recent tool result, and `Status: failure` diagnostics verbatim; `shortenToolMessages` skips protected messages. Caller `completeWithContextRecovery` (`src/main.ts`) keeps the aggressive recovery path for real context-window errors.
+1. **Context and memory retention** (`src/runtime/context.ts`, `src/main.ts`): compaction is bounded by the provider input budget, with a separate 128K-token retention target for delegated agents. The main session keeps the configured model budget. Tool results are capped at 32K characters before entering model history; oversized historical tool messages are proactively clipped to 10K characters (6K under pressure) and their full contents are appended to private session archives. The system prompt, original objective, current goal, latest tool result, and newest failed result remain protected from ordinary history compaction; older failures may be summarized. Prompt-injected project memory keeps its first 25K characters, while the project timeline keeps its latest 15K characters; the complete Markdown files remain on disk. `completeWithContextRecovery` retains the aggressive retry path for real context-window errors.
 2. **Tool-loop retry gate** (`src/main.ts`): `MAX_CONSECUTIVE_FAILURES_PER_SIGNATURE = 2`; `shouldPauseForRepeatedFailedToolCall` now takes a `Map<string, number>` and blocks only at count >= 2 (one genuine retry allowed). Run-scoped failures are a `Map`; `taskState.failedToolCalls` remains a `Set` for persisted diagnostics. `shouldClearFailedToolCalls` clears on a successful non-read-only corrective action.
 3. **Loop** was a symptom of (1) and (2); bounds are the 20-minute wall-clock budget (`src/runtime/run-budget.ts`) + the retry budget + loop termination when the model stops issuing tool calls.
 
@@ -208,3 +208,11 @@ Verification: `bun run typecheck` clean; `bun run test` = **215 passed / 2 skipp
 - `docs/DEPLOY.md` — local setup/verification and manual TTY checklist
 - `docs/DESIGN_SYSTEM.md` — visual design system (Warm Terminal, Carbon Forge reverted, in §11; multi-agent workspace in §10)
 - `docs/TIMELINE.md` — activity log (auto-appended by `.claude/scripts/log.sh`)
+
+
+## 2026-12-01 — Reliable project memory writes
+
+- Canonical shared memory path: `docs/MEMORY.md` (uppercase filename).
+- `memory:remember` and `/remember` must append to that file and report write failures; memory persistence must never silently return success when the filesystem write failed.
+- All specialist agents receive the `memory:remember` tool. After substantive project work, agents must save concise durable architecture, configuration, and convention changes before reporting completion.
+- The memory tool result includes the project-relative saved path so the parent can verify the destination.

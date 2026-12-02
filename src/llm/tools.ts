@@ -51,7 +51,7 @@ export const TOOL_DEFINITIONS: ToolDef[] = [
   },
   {
     name: 'memory:remember',
-    description: 'Save a stable project fact, architecture decision, or convention to docs/MEMORY.md for future sessions. Never save secrets or private personal information.',
+    description: 'Append a concise durable project fact, architecture decision, configuration detail, or convention to docs/MEMORY.md. Use after substantive project work when new durable knowledge was learned or changed. Never save secrets or private personal information.',
     parameters: {
       type: 'object',
       properties: {

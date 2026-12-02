@@ -67,6 +67,27 @@ describe("OMNIA run store", () => {
     expect(saved.version).toBe(1);
   });
 
+  it("invalidates the latest-run cache when another process adds a run file", async () => {
+    const root = projectRoot();
+    const externalRoot = projectRoot();
+    const current = createOmniaRun(root, "Current project run.");
+    expect(getLatestOmniaRun(root)?.id).toBe(current.id);
+
+    const external = createOmniaRun(externalRoot, "Run created by another process.");
+    const externalRun = loadOmniaRun(externalRoot, external.id)!;
+    externalRun.updatedAt = new Date(Date.now() + 60_000).toISOString();
+
+    // Ensure the run-directory mtime changes even on filesystems with coarse timestamps.
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    writeFileSync(
+      resolve(root, ".agent-termo", "omnia", "runs", external.id + ".json"),
+      JSON.stringify(externalRun),
+      "utf8",
+    );
+
+    expect(getLatestOmniaRun(root)?.id).toBe(external.id);
+  });
+
   it("notifies only subscribers of the matching run when persisted state changes", () => {
     const root = projectRoot();
     const run = createOmniaRun(root, "Build a small dashboard.");

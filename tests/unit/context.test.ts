@@ -8,6 +8,7 @@ import {
   repairPendingToolCallResults,
   recordContextTokenUsage,
   resolveContextBudget,
+  retainRecentContextText,
 } from '../../src/runtime/context.js';
 
 function message(
@@ -45,7 +46,7 @@ describe('context budgeting and compaction', () => {
           { id: 'call-test', name: 'bash:execute', arguments: { command: 'bun test' } },
         ],
       }),
-      message('tool', 'Tool: file:read\nStatus: success\\nOutput: source', { id: 'call-read' }),
+      message('tool', 'Tool: file:read\nStatus: success\nOutput: source', { id: 'call-read' }),
       message('user', 'Continue from the interrupted run.'),
     ];
 
@@ -81,7 +82,7 @@ describe('context budgeting and compaction', () => {
       'Tool: file:read',
       'Status: success',
       'Output: important source evidence',
-    ].join('\\n');
+    ].join('\n');
     const conversation: ConversationMessage[] = [
       message('system', 'System prompt'),
       message('user', 'Current objective.'),
@@ -374,8 +375,114 @@ describe('context budgeting and compaction', () => {
       expect(result.estimatedBeforeTokens).toBeGreaterThan(result.budget.inputBudgetTokens);
       expect(result.compacted).toBe(true);
       expect(result.archivedMessages.some((item) => item.content.length === 90_000)).toBe(true);
-      expect(conversation[2]?.content.length).toBeLessThan(10_000);
+      expect(conversation[2]?.content.length).toBeLessThanOrEqual(10_000);
       expect(conversation.at(-1)?.content).toBe('latest result');
+    } finally {
+      if (previousWindow === undefined) delete process.env.AGENT_TERMO_CONTEXT_WINDOW;
+      else process.env.AGENT_TERMO_CONTEXT_WINDOW = previousWindow;
+      if (previousOutput === undefined) delete process.env.AGENT_TERMO_OUTPUT_RESERVE_TOKENS;
+      else process.env.AGENT_TERMO_OUTPUT_RESERVE_TOKENS = previousOutput;
+      if (previousSafety === undefined) delete process.env.AGENT_TERMO_CONTEXT_SAFETY_MARGIN;
+      else process.env.AGENT_TERMO_CONTEXT_SAFETY_MARGIN = previousSafety;
+    }
+  });
+
+  it('summarizes older failed tool results while retaining the newest failure', () => {
+    const oldFailure = 'Tool: bash:execute\nStatus: failure\nError: OLD-FAILURE-DIAGNOSTIC ' + 'a'.repeat(500);
+    const latestFailure = 'Tool: bash:execute\nStatus: failure\nError: LATEST-FAILURE-DIAGNOSTIC';
+    const conversation: ConversationMessage[] = [
+      message('system', 'System'),
+      message('user', 'Original task.'),
+      message('assistant', '', {
+        toolCalls: [{ id: 'old-failure', name: 'bash:execute', arguments: { command: 'old-check' } }],
+      }),
+      message('tool', oldFailure, { id: 'old-failure' }),
+    ];
+    for (let index = 0; index < 8; index++) {
+      conversation.push(message('user', 'Intermediate request ' + index + ' ' + 'x'.repeat(2_500)));
+      conversation.push(message('assistant', 'Intermediate response ' + index + ' ' + 'y'.repeat(2_500)));
+    }
+    conversation.push(message('assistant', '', {
+      toolCalls: [{ id: 'latest-failure', name: 'bash:execute', arguments: { command: 'latest-check' } }],
+    }));
+    conversation.push(message('tool', latestFailure, { id: 'latest-failure' }));
+    conversation.push(message('user', 'Fix the latest failure.'));
+
+    const previousWindow = process.env.AGENT_TERMO_CONTEXT_WINDOW;
+    const previousOutput = process.env.AGENT_TERMO_OUTPUT_RESERVE_TOKENS;
+    process.env.AGENT_TERMO_CONTEXT_WINDOW = '4096';
+    process.env.AGENT_TERMO_OUTPUT_RESERVE_TOKENS = '1024';
+    try {
+      const result = prepareConversationForRequest(conversation, 'failure-retention-test');
+      expect(result.compacted).toBe(true);
+      expect(result.archivedMessages.some((item) => item.id === 'old-failure' && item.content === oldFailure)).toBe(true);
+      expect(conversation.some((item) => item.id === 'old-failure')).toBe(false);
+      expect(conversation.some((item) => item.id === 'latest-failure' && item.content === latestFailure)).toBe(true);
+    } finally {
+      if (previousWindow === undefined) delete process.env.AGENT_TERMO_CONTEXT_WINDOW;
+      else process.env.AGENT_TERMO_CONTEXT_WINDOW = previousWindow;
+      if (previousOutput === undefined) delete process.env.AGENT_TERMO_OUTPUT_RESERVE_TOKENS;
+      else process.env.AGENT_TERMO_OUTPUT_RESERVE_TOKENS = previousOutput;
+    }
+  });
+
+  it('clips oversized latest and failed tool results before sending the next request', () => {
+    const failedOutput = 'Tool: bash:execute\nStatus: failure\nError: ' + 'x'.repeat(40_000) + 'END-DIAGNOSTIC';
+    const conversation: ConversationMessage[] = [
+      message('system', 'System'),
+      message('user', 'Run the failing command.'),
+      message('assistant', '', {
+        toolCalls: [{ id: 'failed-call', name: 'bash:execute', arguments: { command: 'npm test' } }],
+      }),
+      message('tool', failedOutput, { id: 'failed-call' }),
+    ];
+    const result = prepareConversationForRequest(conversation, 'large-protected-tool-output-test');
+
+    expect(result.compacted).toBe(true);
+    expect(result.archivedMessages).toHaveLength(1);
+    expect(result.archivedMessages[0]?.content).toBe(failedOutput);
+    expect(conversation.at(-1)?.content.length).toBeLessThanOrEqual(10_000);
+    expect(conversation.at(-1)?.content).toContain('Status: failure');
+    expect(conversation.at(-1)?.content).toContain('END-DIAGNOSTIC');
+  });
+
+  it('keeps the project memory head and the timeline tail within bounded prompts', () => {
+    const content = 'OLD-CONTEXT ' + 'x'.repeat(2_000) + ' NEWEST-CONTEXT';
+    const memory = retainRecentContextText(content, 1_000, 'project memory', 'head');
+    const timeline = retainRecentContextText(content, 1_000, 'project timeline', 'tail');
+
+    expect(memory.length).toBe(1_000);
+    expect(memory).toContain('OLD-CONTEXT');
+    expect(memory).toContain('Later project memory omitted');
+    expect(memory).not.toContain('NEWEST-CONTEXT');
+    expect(timeline.length).toBe(1_000);
+    expect(timeline).toContain('Earlier project timeline omitted');
+    expect(timeline).toContain('NEWEST-CONTEXT');
+    expect(timeline).not.toContain('OLD-CONTEXT');
+    expect(retainRecentContextText('small context', 1_000, 'project memory', 'head')).toBe('small context');
+    expect(retainRecentContextText('context', 0, 'project memory', 'head')).toBe('');
+  });
+
+  it('uses a separate retention budget without changing the model input limit', () => {
+    const conversation: ConversationMessage[] = [message('system', 'System prompt')];
+    for (let index = 0; index < 18; index++) {
+      conversation.push(message('user', 'request ' + index + ' ' + 'x'.repeat(4_000)));
+      conversation.push(message('assistant', 'response ' + index + ' ' + 'y'.repeat(2_000)));
+    }
+    const previousWindow = process.env.AGENT_TERMO_CONTEXT_WINDOW;
+    const previousOutput = process.env.AGENT_TERMO_OUTPUT_RESERVE_TOKENS;
+    const previousSafety = process.env.AGENT_TERMO_CONTEXT_SAFETY_MARGIN;
+    process.env.AGENT_TERMO_CONTEXT_WINDOW = '262144';
+    process.env.AGENT_TERMO_OUTPUT_RESERVE_TOKENS = '8192';
+    process.env.AGENT_TERMO_CONTEXT_SAFETY_MARGIN = '2048';
+    try {
+      const result = prepareConversationForRequest(conversation, 'subagent-retention-budget-test', undefined, {
+        retentionBudgetTokens: 12_000,
+      });
+      expect(result.budget.contextWindowTokens).toBe(262_144);
+      expect(result.budget.inputBudgetTokens).toBeGreaterThan(12_000);
+      expect(result.compacted).toBe(true);
+      expect(result.estimatedAfterTokens).toBeLessThan(result.estimatedBeforeTokens);
     } finally {
       if (previousWindow === undefined) delete process.env.AGENT_TERMO_CONTEXT_WINDOW;
       else process.env.AGENT_TERMO_CONTEXT_WINDOW = previousWindow;

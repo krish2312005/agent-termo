@@ -8,6 +8,20 @@ import type { ConversationMessage, ToolCall } from '../../src/types/index.js';
 import type { NimClient } from '../../src/llm/client.js';
 
 describe('agent tool-loop orchestration', () => {
+	it('bounds large tool output before retaining it in conversation history', () => {
+		const result = formatToolResultForModel({
+			name: 'bash:execute',
+			success: false,
+			error: 'x'.repeat(40_000) + 'ACTIONABLE-TAIL',
+		});
+
+		expect(result.length).toBeLessThanOrEqual(32_000);
+		expect(result).toContain('Tool: bash:execute');
+		expect(result).toContain('Status: failure');
+		expect(result).toContain('Tool output clipped before entering conversation history');
+		expect(result).toContain('ACTIONABLE-TAIL');
+	});
+
 	it('feeds a terminal failure into read, edit, and repeated verification', async () => {
 		const projectRoot = mkdtempSync(join(tmpdir(), 'agent-termo-loop-'));
 		const filePath = 'fixture.ts';
