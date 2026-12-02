@@ -208,3 +208,11 @@ Verification: `bun run typecheck` clean; `bun run test` = **215 passed / 2 skipp
 - `docs/DEPLOY.md` — local setup/verification and manual TTY checklist
 - `docs/DESIGN_SYSTEM.md` — visual design system (Warm Terminal, Carbon Forge reverted, in §11; multi-agent workspace in §10)
 - `docs/TIMELINE.md` — activity log (auto-appended by `.claude/scripts/log.sh`)
+
+
+## 2026-12-01 — Reliable project memory writes
+
+- Canonical shared memory path: `docs/MEMORY.md` (uppercase filename).
+- `memory:remember` and `/remember` must append to that file and report write failures; memory persistence must never silently return success when the filesystem write failed.
+- All specialist agents receive the `memory:remember` tool. After substantive project work, agents must save concise durable architecture, configuration, and convention changes before reporting completion.
+- The memory tool result includes the project-relative saved path so the parent can verify the destination.
