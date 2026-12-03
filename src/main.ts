@@ -1723,12 +1723,6 @@ export async function runToolLoop(
 						output: toolResult.output ?? toolResult.error ?? '',
 					});
 				}
-				const evidenceCommand = typeof tc.arguments.command === 'string' ? tc.arguments.command : '';
-				const evidenceType = tc.name === 'browser:verify'
-					? 'browser'
-					: tc.name === 'bash:execute'
-						? /\b(test|build|lint|typecheck|type-check|tsc|vitest|jest|pytest)\b/i.test(evidenceCommand) ? 'check' : 'command'
-						: 'tool';
 				// Delegated runs bypass executeToolWithReview, so show their
 				// result explicitly instead of only feeding it to the model.
 				if (tc.name === 'agent:delegate') printToolResult(tc.name, toolResult);
