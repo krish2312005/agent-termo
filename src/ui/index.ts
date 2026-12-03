@@ -26,6 +26,7 @@ import {
 } from "./tui.js";
 
 export * from "./screen.js";
+export { openGitDashboard } from "./tui.js";
 
 export { applySecretPaste, formatContextMeter, formatFooter, formatTokenCount, getCommands } from "./tui.js";
 export type { FooterOptions, FooterVariant } from "./tui.js";
