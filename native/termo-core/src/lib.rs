@@ -772,3 +772,157 @@ pub fn make_context_compaction_snapshot(
     snapshot.map(|value| serde_json::to_string(&value)
         .map_err(|error| Error::from_reason(error.to_string()))).transpose()
 }
+
+
+// ── Session repair and history search ───────────────────────────────────────
+
+fn current_epoch_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn repair_session_messages_value(messages: Vec<Value>) -> Vec<Value> {
+    let mut repaired = Vec::with_capacity(messages.len());
+    let mut index = 0usize;
+    while index < messages.len() {
+        let message = &messages[index];
+        repaired.push(message.clone());
+        if message_role(message) != "assistant" {
+            index += 1;
+            continue;
+        }
+        let calls = message.get("toolCalls").and_then(Value::as_array);
+        let Some(calls) = calls else {
+            index += 1;
+            continue;
+        };
+        if calls.is_empty() {
+            index += 1;
+            continue;
+        }
+
+        let mut saved_results: HashMap<String, Value> = HashMap::new();
+        let mut next = index + 1;
+        while next < messages.len() && message_role(&messages[next]) == "tool" {
+            saved_results.insert(json_text(&messages[next], "id").to_string(), messages[next].clone());
+            next += 1;
+        }
+        for call in calls {
+            let call_id = json_text(call, "id");
+            if let Some(saved) = saved_results.get(call_id) {
+                repaired.push(saved.clone());
+            } else {
+                repaired.push(json!({
+                    "id": call_id,
+                    "role": "tool",
+                    "content": "No tool result was saved before the session stopped. Verify the action's current state before attempting it again.",
+                    "timestamp": current_epoch_millis()
+                }));
+            }
+        }
+        index = next;
+    }
+    repaired
+}
+
+#[napi(js_name = "repairSessionMessages")]
+pub fn repair_session_messages(messages_json: String) -> napi::Result<String> {
+    let messages: Value = serde_json::from_str(&messages_json)
+        .map_err(|error| Error::from_reason(format!("Invalid session messages JSON: {error}")))?;
+    let messages = messages.as_array().cloned()
+        .ok_or_else(|| Error::from_reason("Session messages must be a JSON array."))?;
+    serde_json::to_string(&repair_session_messages_value(messages))
+        .map_err(|error| Error::from_reason(error.to_string()))
+}
+
+fn timestamp_string(value: &Value) -> String {
+    match value {
+        Value::String(value) => value.clone(),
+        Value::Number(value) => value.to_string(),
+        Value::Null => String::new(),
+        _ => value.to_string(),
+    }
+}
+
+fn search_session_items(
+    active_messages: Vec<Value>,
+    archive_jsonl: &str,
+    query: &str,
+    limit: usize,
+    session_id: &str,
+    title: &str,
+) -> Vec<Value> {
+    let needle = query.trim().to_lowercase();
+    if needle.chars().count() < 2 || limit == 0 {
+        return Vec::new();
+    }
+
+    let mut candidates = active_messages.into_iter()
+        .filter(|item| message_role(item) != "system")
+        .collect::<Vec<_>>();
+    for line in archive_jsonl.lines().filter(|line| !line.trim().is_empty()) {
+        if let Ok(item) = serde_json::from_str::<Value>(line) {
+            if item.get("content").and_then(Value::as_str).is_some()
+                && item.get("role").and_then(Value::as_str).is_some()
+            {
+                candidates.push(item);
+            }
+        }
+    }
+
+    let mut matches = Vec::new();
+    for item in candidates.iter().rev() {
+        let body = json_text(item, "content");
+        let lower = body.to_lowercase();
+        let Some(byte_index) = lower.find(&needle) else { continue; };
+        let index = body[..byte_index].encode_utf16().count();
+        let body_units = body.encode_utf16().collect::<Vec<_>>();
+        let needle_units = needle.encode_utf16().count();
+        let start = index.saturating_sub(180);
+        let end = (index + needle_units + 420).min(body_units.len());
+        let excerpt = String::from_utf16_lossy(&body_units[start..end])
+            .split_whitespace().collect::<Vec<_>>().join(" ");
+        let excerpt = format!(
+            "{}{}{}",
+            if start > 0 { "…" } else { "" },
+            excerpt,
+            if end < body_units.len() { "…" } else { "" }
+        );
+        matches.push(json!({
+            "sessionId": session_id,
+            "title": title,
+            "role": message_role(item),
+            "timestamp": timestamp_string(item.get("timestamp").unwrap_or(&Value::Null)),
+            "excerpt": excerpt
+        }));
+        if matches.len() >= limit { break; }
+    }
+    matches
+}
+
+#[napi(js_name = "searchSessionMessages")]
+pub fn search_session_messages(
+    messages_json: String,
+    archive_jsonl: Option<String>,
+    query: String,
+    limit: u32,
+    session_id: String,
+    title: String,
+) -> napi::Result<String> {
+    let messages: Value = serde_json::from_str(&messages_json)
+        .map_err(|error| Error::from_reason(format!("Invalid session messages JSON: {error}")))?;
+    let messages = messages.as_array().cloned()
+        .ok_or_else(|| Error::from_reason("Session messages must be a JSON array."))?;
+    let matches = search_session_items(
+        messages,
+        archive_jsonl.as_deref().unwrap_or(""),
+        &query,
+        limit as usize,
+        &session_id,
+        &title,
+    );
+    serde_json::to_string(&matches).map_err(|error| Error::from_reason(error.to_string()))
+}
+
