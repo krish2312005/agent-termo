@@ -8,6 +8,7 @@
 // =============================================================================
 
 import type { WorkspaceStatus } from './agent-tree.js';
+import { createNativeTranscriptStore } from './native-transcript.js';
 
 export type AgentTranscriptEvent =
 	| { type: 'user'; agentId: string; text: string; at: number }
@@ -283,6 +284,7 @@ export interface AgentTranscriptStore {
 }
 
 export function createAgentTranscriptStore(): AgentTranscriptStore {
+	const native = createNativeTranscriptStore();
 	const byAgent = new Map<string, AgentTranscriptEntry[]>();
 	const listeners = new Set<(agentId: string) => void>();
 
@@ -298,11 +300,16 @@ export function createAgentTranscriptStore(): AgentTranscriptStore {
 
 	return {
 		append(event: AgentTranscriptEvent): void {
-			const current = byAgent.get(event.agentId) ?? [];
-			byAgent.set(event.agentId, applyTranscriptEvent(current, event));
+			if (native) {
+				native.append(JSON.stringify(event));
+			} else {
+				const current = byAgent.get(event.agentId) ?? [];
+				byAgent.set(event.agentId, applyTranscriptEvent(current, event));
+			}
 			notify(event.agentId);
 		},
 		get(agentId: string): readonly AgentTranscriptEntry[] {
+			if (native) return JSON.parse(native.get(agentId)) as AgentTranscriptEntry[];
 			return [...(byAgent.get(agentId) ?? [])];
 		},
 		subscribe(listener: (agentId: string) => void): () => void {
@@ -312,12 +319,14 @@ export function createAgentTranscriptStore(): AgentTranscriptStore {
 			};
 		},
 		clearAgent(agentId: string): void {
-			if (!byAgent.delete(agentId)) return;
+			if (native) {
+				if (!native.clearAgent(agentId)) return;
+			} else if (!byAgent.delete(agentId)) return;
 			notify(agentId);
 		},
 		clearAll(): void {
-			const ids = [...byAgent.keys()];
-			byAgent.clear();
+			const ids = native ? JSON.parse(native.clearAll()) as string[] : [...byAgent.keys()];
+			if (!native) byAgent.clear();
 			for (const id of ids) notify(id);
 		},
 	};

@@ -15,6 +15,7 @@
     "test": "bunx vitest run",
     "test:watch": "bunx vitest",
     "test:coverage": "bunx vitest run --coverage",
+    "benchmark:native-transcript": "bun scripts/benchmark-native-transcript.ts",
     "lint": "bunx eslint src --ext .ts,.tsx",
     "lint:fix": "bunx eslint src --ext .ts,.tsx --fix",
     "cli": "bun src/cli.ts",
@@ -72,7 +73,8 @@
   "files": [
     "bin",
     "dist",
-    "src"
+    "src",
+    "native/termo-core/*.node"
   ],
   "packageManager": "bun@1.3.14"
 }

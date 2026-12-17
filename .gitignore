@@ -6,6 +6,8 @@ node_modules/
 # Build outputs
 dist/
 build/
+native/termo-core/target/
+native/termo-core/*.node
 *.exe
 *.dll
 *.so

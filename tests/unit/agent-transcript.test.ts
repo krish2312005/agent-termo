@@ -348,6 +348,19 @@ describe('createAgentTranscriptStore', () => {
     expect(seen).toEqual(['a', 'b']);
   });
 
+  it('preserves agent insertion order when clearing every transcript', () => {
+    const store = createAgentTranscriptStore();
+    const seen: string[] = [];
+    store.subscribe((agentId) => seen.push(agentId));
+    store.append(userEvent('b', 'first', 1));
+    store.append(userEvent('a', 'second', 2));
+    store.append(userEvent('c', 'third', 3));
+    seen.length = 0;
+
+    store.clearAll();
+    expect(seen).toEqual(['b', 'a', 'c']);
+  });
+
   it('notifies on every streaming update and exposes the finalized entry', () => {
     const store = createAgentTranscriptStore();
     const seen: string[] = [];
@@ -359,5 +372,28 @@ describe('createAgentTranscriptStore', () => {
 
     expect(seen).toEqual(['a', 'a', 'a']);
     expect(store.get('a')[0]).toMatchObject({ kind: 'assistant', text: 'done', streaming: false });
+  });
+
+  it('keeps the native store behavior equivalent to the TypeScript reducer', () => {
+    const store = createAgentTranscriptStore();
+    const events: AgentTranscriptEvent[] = [
+      userEvent('a', 'objective', 1),
+      { type: 'assistant.start', agentId: 'a', messageId: 'm1', at: 2 },
+      { type: 'assistant.delta', agentId: 'a', messageId: 'm1', text: 'partial ', at: 3 },
+      { type: 'assistant.end', agentId: 'a', messageId: 'm1', finalText: 'final response', at: 4 },
+      { type: 'tool.start', agentId: 'a', callId: 'c1', name: 'bash:execute', args: 'pwd', at: 5 },
+      { type: 'tool.end', agentId: 'a', callId: 'c1', ok: true, result: '/tmp', at: 6 },
+      { type: 'status', agentId: 'a', status: 'running', detail: 'checking', at: 7 },
+      { type: 'status', agentId: 'a', status: 'running', detail: 'checking', at: 8 },
+      { type: 'assistant.start', agentId: 'a', messageId: 'm2', at: 9 },
+      { type: 'error', agentId: 'a', message: 'provider disconnected', at: 10 },
+    ];
+    let expected: AgentTranscriptEntry[] = [];
+
+    for (const event of events) {
+      expected = applyTranscriptEvent(expected, event);
+      store.append(event);
+      expect(store.get('a')).toEqual(expected);
+    }
   });
 });
