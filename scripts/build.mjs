@@ -1,6 +1,6 @@
 import solidPlugin from "@opentui/solid/bun-plugin";
 import { copy } from "fs-extra";
-import { copyFileSync, mkdirSync, rmSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -47,6 +47,31 @@ if (cargo.error?.code === "ENOENT") {
   mkdirSync(nativeDirectory, { recursive: true });
   copyFileSync(join(nativeDirectory, "target", "release", library), destination);
   console.log(`Rust core built: ${destination}`);
+}
+
+if (cargo.error?.code !== "ENOENT") {
+  const appBuild = spawnSync(process.env.CARGO ?? cargoPath, [
+    "build",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "native/termo-app/Cargo.toml",
+  ], { encoding: "utf8" });
+  if (appBuild.error?.code === "ENOENT") {
+    console.warn("Rust app skipped: Cargo is not installed.");
+  } else if (appBuild.status !== 0) {
+    process.stderr.write(appBuild.stderr ?? "");
+    throw new Error("Agent-Termo Rust runtime build failed.");
+  } else {
+    const suffix = process.platform === "win32" ? ".exe" : "";
+    const source = join("native", "termo-app", "target", "release", `termo-rust${suffix}`);
+    const appDirectory = join("native", "termo-app", "bin");
+    const destination = join(appDirectory, `termo-rust.${process.platform}-${process.arch}${suffix}`);
+    mkdirSync(appDirectory, { recursive: true });
+    copyFileSync(source, destination);
+    if (process.platform !== "win32") chmodSync(destination, 0o755);
+    console.log(`Rust runtime built: ${destination}`);
+  }
 }
 
 await copy("src/runtime/defaults", "dist/.agent-termo-defaults");

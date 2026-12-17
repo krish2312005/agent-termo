@@ -8,6 +8,8 @@ dist/
 build/
 native/termo-core/target/
 native/termo-core/*.node
+native/termo-app/target/
+native/termo-app/bin/*
 *.exe
 *.dll
 *.so

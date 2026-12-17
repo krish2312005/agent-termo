@@ -131,6 +131,29 @@ Analyze this project, explain its architecture, identify potential
 problems, and recommend the most important improvements.
 ~~~
 
+## Experimental Rust Runtime
+
+The repository includes a separate Rust-native terminal runtime preview. It
+uses Ratatui/Crossterm, streams responses from OpenAI-compatible providers, and
+provides project file read/write/edit, glob and literal-search tools, Git
+status, approval-gated shell execution, persistent compatible sessions, and
+context compaction. It resumes the latest project session and supports `/sessions`,
+`/resume`, `/fork`, and `/search`.
+
+Build it from source with Cargo:
+
+~~~bash
+cargo run --release --manifest-path native/termo-app/Cargo.toml -- .
+~~~
+
+The npm package also exposes `termo-rust` on supported platform builds. This is
+an incremental port, not a replacement for the full CLI: Anthropic's native
+protocol, advanced Git/Agit and MCP tools, agents, skills, plans, checkpoints,
+project memory, terminal-session management, and most slash commands are not
+ported yet.
+Continue to use `agent-termo` for the complete feature set. See
+[`docs/RUST_MIGRATION.md`](docs/RUST_MIGRATION.md) for the migration status.
+
 ---
 
 ## Installation from Source

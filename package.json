@@ -6,7 +6,8 @@
   "main": "dist/cli.js",
   "bin": {
     "agent-termo": "./bin/agent-termo.js",
-    "termo": "./bin/agent-termo.js"
+    "termo": "./bin/agent-termo.js",
+    "termo-rust": "./bin/termo-rust.js"
   },
   "scripts": {
     "dev": "bun --watch src/cli.ts",
@@ -74,7 +75,8 @@
     "bin",
     "dist",
     "src",
-    "native/termo-core/*.node"
+    "native/termo-core/*.node",
+    "native/termo-app/bin/*"
   ],
   "packageManager": "bun@1.3.14"
 }

@@ -24,18 +24,23 @@ jobs:
           - os: ubuntu-latest
             asset: linux-x64
             library: libtermo_core.so
+            binary_suffix: ''
           - os: ubuntu-24.04-arm
             asset: linux-arm64
             library: libtermo_core.so
+            binary_suffix: ''
           - os: macos-15
             asset: darwin-arm64
             library: libtermo_core.dylib
+            binary_suffix: ''
           - os: macos-15-intel
             asset: darwin-x64
             library: libtermo_core.dylib
+            binary_suffix: ''
           - os: windows-latest
             asset: win32-x64
             library: termo_core.dll
+            binary_suffix: '.exe'
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
@@ -57,6 +62,18 @@ jobs:
       - name: Build native addon
         run: cargo build --release --locked --manifest-path native/termo-core/Cargo.toml
 
+      - name: Check Rust runtime formatting
+        run: cargo fmt --check --manifest-path native/termo-app/Cargo.toml
+
+      - name: Test Rust runtime
+        run: cargo test --locked --manifest-path native/termo-app/Cargo.toml
+
+      - name: Lint Rust runtime
+        run: cargo clippy --locked --manifest-path native/termo-app/Cargo.toml --all-targets -- -D warnings
+
+      - name: Build Rust runtime
+        run: cargo build --release --locked --manifest-path native/termo-app/Cargo.toml
+
       - name: Stage Node-API artifact
         shell: bash
         run: |
@@ -64,11 +81,26 @@ jobs:
             "native/termo-core/termo_core.${{ matrix.asset }}.node"
           test -s "native/termo-core/termo_core.${{ matrix.asset }}.node"
 
+      - name: Stage Rust runtime
+        shell: bash
+        run: |
+          mkdir -p native/termo-app/bin
+          cp "native/termo-app/target/release/termo-rust${{ matrix.binary_suffix }}" \
+            "native/termo-app/bin/termo-rust.${{ matrix.asset }}${{ matrix.binary_suffix }}"
+          test -s "native/termo-app/bin/termo-rust.${{ matrix.asset }}${{ matrix.binary_suffix }}"
+
       - name: Upload native addon
         uses: actions/upload-artifact@v4
         with:
           name: native-addon-${{ matrix.asset }}
           path: native/termo-core/termo_core.${{ matrix.asset }}.node
+          if-no-files-found: error
+
+      - name: Upload Rust runtime
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-app-${{ matrix.asset }}
+          path: native/termo-app/bin/termo-rust.${{ matrix.asset }}${{ matrix.binary_suffix }}
           if-no-files-found: error
 
   publish:
@@ -113,12 +145,22 @@ jobs:
           path: native/termo-core
           merge-multiple: true
 
+      - name: Download Rust runtimes for every supported platform
+        uses: actions/download-artifact@v4
+        with:
+          pattern: native-app-*
+          path: native/termo-app/bin
+          merge-multiple: true
+
       - name: Verify native addon matrix
         shell: bash
         run: |
           set -euo pipefail
           for asset in linux-x64 linux-arm64 darwin-arm64 darwin-x64 win32-x64; do
             test -s "native/termo-core/termo_core.${asset}.node"
+            suffix=''
+            if [[ "$asset" == win32-* ]]; then suffix='.exe'; fi
+            test -s "native/termo-app/bin/termo-rust.${asset}${suffix}"
           done
 
       - name: Install Playwright and Chromium for browser integration tests
