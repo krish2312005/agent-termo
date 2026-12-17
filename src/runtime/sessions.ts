@@ -11,6 +11,7 @@ import { resolve } from 'node:path';
 import type { ConversationMessage } from '../types/index.js';
 import { normalizeTaskPlan, type TaskPlan } from './plans.js';
 import { agentTermoSessionsDir } from './paths.js';
+import { getNativeSessionEngine } from './native-transcript.js';
 
 export interface SessionTaskState {
   goal: string;
@@ -80,12 +81,34 @@ export function searchSessionHistory(projectRoot: string, query: string, limit =
   const needle = query.trim().toLowerCase();
   if (needle.length < 2 || limit <= 0) return [];
   const matches: SessionHistoryMatch[] = [];
+  const native = getNativeSessionEngine();
 
   for (const summary of listSessions(projectRoot).slice(0, 40)) {
     const session = loadSession(projectRoot, summary.id);
     if (!session) continue;
-    const candidates: ConversationMessage[] = [...session.messages.filter((item) => item.role !== 'system')];
 
+    if (native) {
+      let archiveContent = '';
+      try {
+        const archive = sessionArchivePath(projectRoot, session.id);
+        if (existsSync(archive)) archiveContent = readFileSync(archive, 'utf-8');
+      } catch {
+        // Missing or unreadable archives do not invalidate the active session.
+      }
+      const found = JSON.parse(native.searchSessionMessages(
+        JSON.stringify(session.messages),
+        archiveContent || null,
+        query,
+        limit - matches.length,
+        session.id,
+        session.title,
+      )) as SessionHistoryMatch[];
+      matches.push(...found);
+      if (matches.length >= limit) return matches;
+      continue;
+    }
+
+    const candidates: ConversationMessage[] = [...session.messages.filter((item) => item.role !== 'system')];
     try {
       const archive = sessionArchivePath(projectRoot, session.id);
       if (existsSync(archive)) {
@@ -135,6 +158,15 @@ function sessionTitle(messages: ConversationMessage[]): string {
 }
 
 function repairPendingToolCalls(messages: ConversationMessage[]): ConversationMessage[] {
+  const native = getNativeSessionEngine();
+  if (native) {
+    const repaired = JSON.parse(native.repairSessionMessages(JSON.stringify(messages))) as ConversationMessage[];
+    return repaired.map((message) => ({
+      ...message,
+      timestamp: message.timestamp instanceof Date ? message.timestamp : new Date(message.timestamp),
+    }));
+  }
+
   const repaired: ConversationMessage[] = [];
   for (let index = 0; index < messages.length; index++) {
     const message = messages[index]!;
