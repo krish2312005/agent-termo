@@ -575,7 +575,7 @@ pub fn estimate_context_tokens(
     Ok(((raw as f64 * factor).ceil().min(u32::MAX as f64)) as u32)
 }
 
-const CONTEXT_SUMMARY_HEADER: &str = "\\n\\n## Compacted Conversation Context\\n";
+const CONTEXT_SUMMARY_HEADER: &str = "\n\n## Compacted Conversation Context\n";
 const CONTEXT_SUMMARY_LIMIT: usize = 12_000;
 
 fn message_role(message: &Value) -> &str {
@@ -620,7 +620,7 @@ fn summarize_context_message(message: &Value) -> String {
 
 fn merge_context_summary(previous: &str, addition: &str) -> String {
     let combined = [previous.trim(), addition.trim()].into_iter()
-        .filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\\n\\n");
+        .filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n");
     if combined.chars().count() <= CONTEXT_SUMMARY_LIMIT {
         return combined;
     }
@@ -628,13 +628,13 @@ fn merge_context_summary(previous: &str, addition: &str) -> String {
     let recent_limit = CONTEXT_SUMMARY_LIMIT - 2_400 - 90;
     let recent = combined.chars().rev().take(recent_limit).collect::<String>()
         .chars().rev().collect::<String>();
-    format!("{first}\\n\\n[Older intermediate history omitted to keep this summary bounded.]\\n\\n{recent}")
+    format!("{first}\n\n[Older intermediate history omitted to keep this summary bounded.]\n\n{recent}")
 }
 
 fn previous_original_objective(previous: &str) -> Option<String> {
-    let start = previous.find("## Original objective\\n")? + "## Original objective\\n".len();
+    let start = previous.find("## Original objective\n")? + "## Original objective\n".len();
     let tail = &previous[start..];
-    let end = tail.find("\\n\\n## ").unwrap_or(tail.len());
+    let end = tail.find("\n\n## ").unwrap_or(tail.len());
     Some(tail[..end].to_string())
 }
 
@@ -737,15 +737,15 @@ fn make_context_compaction_snapshot(
         .map(summarize_context_message).collect::<Vec<_>>();
 
     let mut sections = Vec::new();
-    if !objective.is_empty() { sections.push(format!("## Original objective\\n{objective}")); }
-    if !user_requests.is_empty() { sections.push(format!("## Earlier user instructions\\n{}", user_requests.join("\\n"))); }
-    if !decisions.is_empty() { sections.push(format!("## Decisions and findings\\n{}", decisions.join("\\n"))); }
-    if !tool_evidence.is_empty() { sections.push(format!("## Completed tool evidence\\n{}", tool_evidence.join("\\n"))); }
+    if !objective.is_empty() { sections.push(format!("## Original objective\n{objective}")); }
+    if !user_requests.is_empty() { sections.push(format!("## Earlier user instructions\n{}", user_requests.join("\n"))); }
+    if !decisions.is_empty() { sections.push(format!("## Decisions and findings\n{}", decisions.join("\n"))); }
+    if !tool_evidence.is_empty() { sections.push(format!("## Completed tool evidence\n{}", tool_evidence.join("\n"))); }
     if !removed_summarized.is_empty() {
         let history = removed_summarized.iter().map(|index| summarize_context_message(&conversation[*index])).collect::<Vec<_>>();
-        sections.push(format!("## Compacted history\\n{}", history.join("\\n")));
+        sections.push(format!("## Compacted history\n{}", history.join("\n")));
     }
-    let summary = merge_context_summary(previous, &sections.join("\\n\\n"));
+    let summary = merge_context_summary(previous, &sections.join("\n\n"));
     let mut updated_system = system.clone();
     if let Some(object) = updated_system.as_object_mut() {
         object.insert("content".into(), Value::String(format!("{base_prompt}{CONTEXT_SUMMARY_HEADER}{summary}")));
