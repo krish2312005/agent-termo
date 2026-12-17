@@ -14,10 +14,17 @@ export interface NativeContextEngine {
 	makeContextCompactionSnapshot(messagesJson: string, keepRecentTurns: number): string | null;
 }
 
+export interface NativeSessionEngine {
+	repairSessionMessages(messagesJson: string): string;
+	searchSessionMessages(messagesJson: string, archiveJsonl: string | null, query: string, limit: number, sessionId: string, title: string): string;
+}
+
 interface NativeModule {
 	NativeTranscriptStore: new () => NativeTranscriptStore;
 	estimateContextTokens?: NativeContextEngine['estimateContextTokens'];
 	makeContextCompactionSnapshot?: NativeContextEngine['makeContextCompactionSnapshot'];
+	repairSessionMessages?: NativeSessionEngine['repairSessionMessages'];
+	searchSessionMessages?: NativeSessionEngine['searchSessionMessages'];
 }
 
 let loadedModule: NativeModule | null | undefined;
@@ -58,5 +65,15 @@ export function getNativeContextEngine(): NativeContextEngine | undefined {
 	return {
 		estimateContextTokens: native.estimateContextTokens.bind(native),
 		makeContextCompactionSnapshot: native.makeContextCompactionSnapshot.bind(native),
+	};
+}
+
+/** Session parsing/search helpers run in the same native library as the context engine. */
+export function getNativeSessionEngine(): NativeSessionEngine | undefined {
+	const native = loadNativeModule();
+	if (!native?.repairSessionMessages || !native.searchSessionMessages) return undefined;
+	return {
+		repairSessionMessages: native.repairSessionMessages.bind(native),
+		searchSessionMessages: native.searchSessionMessages.bind(native),
 	};
 }
