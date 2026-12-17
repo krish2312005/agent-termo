@@ -1,4 +1,5 @@
 import type { ConversationMessage } from '../types/index.js';
+import { getNativeContextEngine } from './native-transcript.js';
 import { getProviderModelLimits } from '../llm/models.js';
 import { getSavedContextWindow } from '../utils/config.js';
 
@@ -205,6 +206,15 @@ export function retainRecentContextText(
 }
 
 export function estimateContextTokens(messages: ConversationMessage[], tools?: unknown[], model?: string): number {
+  const native = getNativeContextEngine();
+  if (native) {
+    return native.estimateContextTokens(
+      JSON.stringify(messages),
+      tools?.length ? JSON.stringify(tools) : null,
+      model ? tokenEstimateFactors.get(model) ?? 1 : 1,
+    );
+  }
+
   let textCharacters = 0;
   let structuredCharacters = 0;
   let framingTokens = 0;
@@ -313,6 +323,16 @@ function makeCompactionSnapshot(
   conversation: ConversationMessage[],
   keepRecentTurns: number,
 ): CompactionSnapshot | undefined {
+  const native = getNativeContextEngine();
+  if (native) {
+    const encoded = native.makeContextCompactionSnapshot(JSON.stringify(conversation), keepRecentTurns);
+    if (!encoded) return undefined;
+    const snapshot = JSON.parse(encoded) as CompactionSnapshot;
+    for (const message of [...snapshot.messages, ...snapshot.archivedMessages]) {
+      if (typeof message.timestamp === 'string') message.timestamp = new Date(message.timestamp);
+    }
+    return snapshot;
+  }
   const system = conversation[0];
   if (!system || system.role !== 'system') return undefined;
   const protectedMessages = collectProtectedMessages(conversation);
