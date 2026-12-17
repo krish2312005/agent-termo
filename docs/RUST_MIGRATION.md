@@ -25,12 +25,12 @@ the target OS and CPU architecture.
 
 | Phase | Scope | Status |
 |---|---|---|
-| 0 | Establish correctness baseline and startup measurement | Complete: 65 test files / 616 tests, type-check clean; `--help` baseline recorded separately. |
-| 1 | Native bounded per-agent transcript store | Implemented on this branch; native tests and TypeScript regression suite pass. |
-| 2 | Profile long-session context estimation, compaction, and session serialization; migrate only measured hot paths | Not started. |
-| 3 | Replace runtime orchestration and tool/process lifecycle with Rust modules while keeping provider/tool contracts stable | Not started. |
-| 4 | Replace the JavaScript terminal UI/runtime and remove Bun from the shipped executable | Not started; required for the largest baseline memory reduction. |
-| 5 | Cross-platform packaging, CI artifacts, and before/after CPU/RSS gates | Not started. |
+| 0 | Establish correctness baseline and startup measurement | Complete: the original 65 test files / 615 tests passed; current regression totals are recorded by CI. |
+| 1 | Native bounded per-agent transcript store | Implemented; TypeScript store contract and fallback retained. |
+| 2 | Context estimation, conversation compaction, and session repair/history search | Rust prototypes exist, but the live runtime keeps these operations in TypeScript because the JSON/N-API bridge was slower in local benchmarks. |
+| 3 | Provider streaming and tool/process execution hot paths | Not yet migrated in the live runtime. The Anthropic LF/CRLF data-line parsing bug is fixed in TypeScript; provider HTTP/SSE, process execution, terminal output, and tool dispatch remain TypeScript after native bridge benchmarks regressed. |
+| 4 | Replace the JavaScript terminal UI/runtime and remove Bun from the shipped executable | Not implemented. This is the largest remaining migration and the main prerequisite for reducing idle runtime memory. |
+| 5 | Cross-platform packaging and release automation | CI and npm-release matrices added for Linux x64/ARM64, macOS ARM64/x64, and Windows x64. Whole-process CPU/RSS gates and a real release run remain outstanding. |
 
 ## Phase 1: transcript store
 
@@ -44,6 +44,39 @@ existing pure reducer stays in place as a fallback and as a reference for parity
 tests. The addon returns snapshots as JSON so the existing UI can consume the
 same entry shape.
 
+## Context and session migration decision
+
+Rust implementations of context estimation/compaction and session repair/search
+were prototyped, but are not called by the current TypeScript runtime. The N-API
+boundary required serializing complete message arrays to JSON, parsing them into
+Rust values, serializing the result, and parsing it back in JavaScript. This
+cost dominated the small TypeScript loops.
+
+On the development Mac, a synthetic 150-message context-estimation workload
+took 5.84 ms for 500 TypeScript calls versus 386.54 ms for the Rust JSON bridge.
+A 900-message compaction workload took 1.24 ms/op in TypeScript versus 3.43
+ms/op in Rust. For 1,800 messages, Rust session repair took 244.19 ms versus
+4.61 ms in TypeScript across 100 runs; archive search took 177.80 ms versus
+23.35 ms. These are microbenchmarks, not application-wide measurements, but
+they are enough to reject the current bridge-based route. Keep those algorithms
+in TypeScript until a standalone Rust runtime can pass structured data without
+the extra JSON round trip.
+
+## Provider streaming and process boundaries
+
+Provider HTTP transport and event framing remain in TypeScript: the OpenAI SDK
+owns OpenAI-compatible streaming and the existing Fetch reader owns Anthropic
+streaming. The Anthropic data-line parser now correctly handles LF and CRLF
+event headers. A Rust SSE framing prototype was measured but not retained in
+the live runtime: for 12,000 events (1.5 MB split into 8 KB chunks), TypeScript
+framing took 20.53 ms versus 329.24 ms through the Rust/N-API bridge.
+
+Terminal output capture and retention also remain in TypeScript. Benchmarks
+showed the N-API output-buffer bridge slower than the existing bounded
+string-tail implementation for both small and large streams, so that prototype
+was removed. Node's `spawn`, process-group termination, Windows `taskkill`,
+tool validation, approval gates, and orchestration remain in TypeScript.
+
 Build with Rust installed:
 
 ```sh
@@ -55,9 +88,10 @@ bun run benchmark:native-transcript
 ```
 
 Without Cargo, the build uses the TypeScript fallback. The `.node` addon is a
-local build artifact and is ignored by Git. Release automation still needs to
-produce/install matching artifacts for each supported OS/architecture; a
-single macOS ARM build must not be distributed as a universal binary.
+local build artifact and is ignored by Git. CI builds separate Node-API addons
+for `linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64`, and `win32-x64`.
+The tagged npm release workflow downloads all five artifacts before packaging;
+a real tag run is still required to verify the published package end-to-end.
 
 ## Performance measurement rules
 

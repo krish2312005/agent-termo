@@ -16,6 +16,56 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  native-rust:
+    name: Rust native addon (${{ matrix.asset }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            asset: linux-x64
+            library: libtermo_core.so
+          - os: ubuntu-24.04-arm
+            asset: linux-arm64
+            library: libtermo_core.so
+          - os: macos-15
+            asset: darwin-arm64
+            library: libtermo_core.dylib
+          - os: macos-15-intel
+            asset: darwin-x64
+            library: libtermo_core.dylib
+          - os: windows-latest
+            asset: win32-x64
+            library: termo_core.dll
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Check Rust formatting
+        run: cargo fmt --check --manifest-path native/termo-core/Cargo.toml
+
+      - name: Test Rust core
+        run: cargo test --locked --manifest-path native/termo-core/Cargo.toml
+
+      - name: Lint Rust core
+        run: cargo clippy --locked --manifest-path native/termo-core/Cargo.toml --all-targets -- -D warnings
+
+      - name: Build native addon
+        run: cargo build --release --locked --manifest-path native/termo-core/Cargo.toml
+
+      - name: Verify Node-API artifact
+        shell: bash
+        run: |
+          cp "native/termo-core/target/release/${{ matrix.library }}" \
+            "native/termo-core/termo_core.${{ matrix.asset }}.node"
+          test -s "native/termo-core/termo_core.${{ matrix.asset }}.node"
+
   validate:
     name: Typecheck, lint, test, and build
     runs-on: ubuntu-latest

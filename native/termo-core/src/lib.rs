@@ -508,71 +508,12 @@ mod tests {
     }
 }
 
-
 // ── Conversation context engine ─────────────────────────────────────────────
 
 use serde_json::{json, Value};
 
 fn json_text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or("")
-}
-
-fn js_utf16_len(value: &str) -> usize {
-    value.encode_utf16().count()
-}
-
-#[napi(js_name = "estimateContextTokens")]
-pub fn estimate_context_tokens(
-    messages_json: String,
-    tools_json: Option<String>,
-    calibration_factor: f64,
-) -> napi::Result<u32> {
-    let messages: Value = serde_json::from_str(&messages_json)
-        .map_err(|error| Error::from_reason(format!("Invalid messages JSON: {error}")))?;
-    let tools: Option<Value> = tools_json
-        .map(|value| serde_json::from_str(&value))
-        .transpose()
-        .map_err(|error| Error::from_reason(format!("Invalid tools JSON: {error}")))?;
-
-    let mut text_characters = 0usize;
-    let mut structured_characters = 0usize;
-    let mut framing_tokens = 0usize;
-
-    if let Some(items) = messages.as_array() {
-        for message in items {
-            text_characters += js_utf16_len(json_text(message, "content"));
-            text_characters += message.get("reasoningContent")
-                .and_then(Value::as_str).map(js_utf16_len).unwrap_or(0);
-            framing_tokens += 8;
-            if let Some(calls) = message.get("toolCalls").and_then(Value::as_array) {
-                if !calls.is_empty() {
-                    let encoded = serde_json::to_string(calls)
-                        .map_err(|error| Error::from_reason(error.to_string()))?;
-                    structured_characters += js_utf16_len(&encoded);
-                    framing_tokens += calls.len() * 8;
-                }
-            }
-        }
-    }
-
-    if let Some(tools) = tools.as_ref().and_then(Value::as_array) {
-        if !tools.is_empty() {
-            let encoded = serde_json::to_string(tools)
-                .map_err(|error| Error::from_reason(error.to_string()))?;
-            structured_characters += js_utf16_len(&encoded);
-            framing_tokens += tools.len() * 8;
-        }
-    }
-
-    let raw = (text_characters + 3) / 4
-        + (structured_characters + 2) / 3
-        + framing_tokens;
-    let factor = if calibration_factor.is_finite() && calibration_factor > 0.0 {
-        calibration_factor
-    } else {
-        1.0
-    };
-    Ok(((raw as f64 * factor).ceil().min(u32::MAX as f64)) as u32)
 }
 
 const CONTEXT_SUMMARY_HEADER: &str = "\n\n## Compacted Conversation Context\n";
@@ -595,10 +536,16 @@ fn summarize_context_message(message: &Value) -> String {
                 summaries.push(format!("{name}({encoded})"));
             }
             let calls = summaries.join("; ");
-            pieces.push(format!("tool calls: {}", calls.chars().take(1_800).collect::<String>()));
+            pieces.push(format!(
+                "tool calls: {}",
+                calls.chars().take(1_800).collect::<String>()
+            ));
         }
     }
-    let content = json_text(message, "content").split_whitespace().collect::<Vec<_>>().join(" ");
+    let content = json_text(message, "content")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     if !content.is_empty() {
         let limit = match message_role(message) {
             "tool" => 2_400,
@@ -608,7 +555,14 @@ fn summarize_context_message(message: &Value) -> String {
         let content_chars = content.chars().count();
         let body = if content_chars > limit {
             let head: String = content.chars().take(limit - 80).collect();
-            let tail: String = content.chars().rev().take(60).collect::<String>().chars().rev().collect();
+            let tail: String = content
+                .chars()
+                .rev()
+                .take(60)
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect();
             format!("{head} … [excerpt truncated] … {tail}")
         } else {
             content
@@ -619,16 +573,27 @@ fn summarize_context_message(message: &Value) -> String {
 }
 
 fn merge_context_summary(previous: &str, addition: &str) -> String {
-    let combined = [previous.trim(), addition.trim()].into_iter()
-        .filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n");
+    let combined = [previous.trim(), addition.trim()]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n");
     if combined.chars().count() <= CONTEXT_SUMMARY_LIMIT {
         return combined;
     }
     let first: String = combined.chars().take(2_400).collect();
     let recent_limit = CONTEXT_SUMMARY_LIMIT - 2_400 - 90;
-    let recent = combined.chars().rev().take(recent_limit).collect::<String>()
-        .chars().rev().collect::<String>();
-    format!("{first}\n\n[Older intermediate history omitted to keep this summary bounded.]\n\n{recent}")
+    let recent = combined
+        .chars()
+        .rev()
+        .take(recent_limit)
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect::<String>();
+    format!(
+        "{first}\n\n[Older intermediate history omitted to keep this summary bounded.]\n\n{recent}"
+    )
 }
 
 fn previous_original_objective(previous: &str) -> Option<String> {
@@ -638,7 +603,7 @@ fn previous_original_objective(previous: &str) -> Option<String> {
     Some(tail[..end].to_string())
 }
 
-fn make_context_compaction_snapshot(
+fn build_context_compaction_snapshot(
     conversation: &[Value],
     keep_recent_turns: usize,
 ) -> Option<Value> {
@@ -650,28 +615,48 @@ fn make_context_compaction_snapshot(
     let mut protected = vec![false; conversation.len()];
     protected[0] = true;
 
-    let user_indices = conversation.iter().enumerate()
+    let user_indices = conversation
+        .iter()
+        .enumerate()
         .filter_map(|(index, message)| (message_role(message) == "user").then_some(index))
         .collect::<Vec<_>>();
-    if let Some(first) = user_indices.first() { protected[*first] = true; }
-    if let Some(last) = user_indices.last() { protected[*last] = true; }
+    if let Some(first) = user_indices.first() {
+        protected[*first] = true;
+    }
+    if let Some(last) = user_indices.last() {
+        protected[*last] = true;
+    }
 
-    let tool_indices = conversation.iter().enumerate()
+    let tool_indices = conversation
+        .iter()
+        .enumerate()
         .filter_map(|(index, message)| (message_role(message) == "tool").then_some(index))
         .collect::<Vec<_>>();
-    if let Some(last) = tool_indices.last() { protected[*last] = true; }
-    if let Some(latest_failure) = tool_indices.iter().rev().find(|index| {
-        json_text(&conversation[**index], "content").contains("Status: failure")
-    }) {
+    if let Some(last) = tool_indices.last() {
+        protected[*last] = true;
+    }
+    if let Some(latest_failure) = tool_indices
+        .iter()
+        .rev()
+        .find(|index| json_text(&conversation[**index], "content").contains("Status: failure"))
+    {
         protected[*latest_failure] = true;
     }
 
     for (index, assistant) in conversation.iter().enumerate() {
-        if message_role(assistant) != "assistant" { continue; }
+        if message_role(assistant) != "assistant" {
+            continue;
+        }
         let calls = assistant.get("toolCalls").and_then(Value::as_array);
-        let Some(calls) = calls else { continue; };
-        if calls.is_empty() { continue; }
-        let ids = calls.iter().filter_map(|call| call.get("id").and_then(Value::as_str))
+        let Some(calls) = calls else {
+            continue;
+        };
+        if calls.is_empty() {
+            continue;
+        }
+        let ids = calls
+            .iter()
+            .filter_map(|call| call.get("id").and_then(Value::as_str))
             .collect::<std::collections::HashSet<_>>();
         let mut results = Vec::new();
         let mut next = index + 1;
@@ -683,25 +668,49 @@ fn make_context_compaction_snapshot(
         }
         if results.iter().any(|result| protected[*result]) {
             protected[index] = true;
-            for result in results { protected[result] = true; }
+            for result in results {
+                protected[result] = true;
+            }
         }
     }
 
     let mut turns: Vec<Vec<usize>> = Vec::new();
-    for index in 1..conversation.len() {
-        if message_role(&conversation[index]) == "user" || turns.is_empty() {
+    for (index, message) in conversation.iter().enumerate().skip(1) {
+        if message_role(message) == "user" || turns.is_empty() {
             turns.push(Vec::new());
         }
-        if let Some(turn) = turns.last_mut() { turn.push(index); }
+        if let Some(turn) = turns.last_mut() {
+            turn.push(index);
+        }
     }
-    if turns.len() <= keep_recent_turns { return None; }
+    if turns.len() <= keep_recent_turns {
+        return None;
+    }
 
     let removed_turn_count = turns.len() - keep_recent_turns;
-    let removed = turns[..removed_turn_count].iter().flatten().copied().collect::<Vec<_>>();
-    let retained = turns[removed_turn_count..].iter().flatten().copied().collect::<Vec<_>>();
-    let removed_protected = removed.iter().copied().filter(|index| protected[*index]).collect::<Vec<_>>();
-    let removed_summarized = removed.iter().copied().filter(|index| !protected[*index]).collect::<Vec<_>>();
-    if removed_summarized.is_empty() { return None; }
+    let removed = turns[..removed_turn_count]
+        .iter()
+        .flatten()
+        .copied()
+        .collect::<Vec<_>>();
+    let retained = turns[removed_turn_count..]
+        .iter()
+        .flatten()
+        .copied()
+        .collect::<Vec<_>>();
+    let removed_protected = removed
+        .iter()
+        .copied()
+        .filter(|index| protected[*index])
+        .collect::<Vec<_>>();
+    let removed_summarized = removed
+        .iter()
+        .copied()
+        .filter(|index| !protected[*index])
+        .collect::<Vec<_>>();
+    if removed_summarized.is_empty() {
+        return None;
+    }
 
     let summary_index = json_text(system, "content").rfind(CONTEXT_SUMMARY_HEADER);
     let base_prompt;
@@ -714,47 +723,105 @@ fn make_context_compaction_snapshot(
         previous = "";
     }
 
-    let original_objective = turns.iter().flatten()
+    let original_objective = turns
+        .iter()
+        .flatten()
         .map(|index| &conversation[*index])
         .find(|message| message_role(message) == "user")
         .map(summarize_context_message);
-    let objective = previous_original_objective(previous).or(original_objective).unwrap_or_default();
+    let objective = previous_original_objective(previous)
+        .or(original_objective)
+        .unwrap_or_default();
 
-    let user_requests = removed_summarized.iter()
+    let user_requests = removed_summarized
+        .iter()
         .map(|index| &conversation[*index])
         .filter(|message| message_role(message) == "user")
-        .rev().take(4).collect::<Vec<_>>().into_iter().rev()
-        .map(summarize_context_message).collect::<Vec<_>>();
-    let decisions = removed_summarized.iter()
+        .rev()
+        .take(4)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .map(summarize_context_message)
+        .collect::<Vec<_>>();
+    let decisions = removed_summarized
+        .iter()
         .map(|index| &conversation[*index])
-        .filter(|message| message_role(message) == "assistant" && !json_text(message, "content").trim().is_empty())
-        .rev().take(8).collect::<Vec<_>>().into_iter().rev()
-        .map(summarize_context_message).collect::<Vec<_>>();
-    let tool_evidence = removed_summarized.iter()
+        .filter(|message| {
+            message_role(message) == "assistant" && !json_text(message, "content").trim().is_empty()
+        })
+        .rev()
+        .take(8)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .map(summarize_context_message)
+        .collect::<Vec<_>>();
+    let tool_evidence = removed_summarized
+        .iter()
         .map(|index| &conversation[*index])
         .filter(|message| message_role(message) == "tool")
-        .rev().take(10).collect::<Vec<_>>().into_iter().rev()
-        .map(summarize_context_message).collect::<Vec<_>>();
+        .rev()
+        .take(10)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .map(summarize_context_message)
+        .collect::<Vec<_>>();
 
     let mut sections = Vec::new();
-    if !objective.is_empty() { sections.push(format!("## Original objective\n{objective}")); }
-    if !user_requests.is_empty() { sections.push(format!("## Earlier user instructions\n{}", user_requests.join("\n"))); }
-    if !decisions.is_empty() { sections.push(format!("## Decisions and findings\n{}", decisions.join("\n"))); }
-    if !tool_evidence.is_empty() { sections.push(format!("## Completed tool evidence\n{}", tool_evidence.join("\n"))); }
+    if !objective.is_empty() {
+        sections.push(format!("## Original objective\n{objective}"));
+    }
+    if !user_requests.is_empty() {
+        sections.push(format!(
+            "## Earlier user instructions\n{}",
+            user_requests.join("\n")
+        ));
+    }
+    if !decisions.is_empty() {
+        sections.push(format!(
+            "## Decisions and findings\n{}",
+            decisions.join("\n")
+        ));
+    }
+    if !tool_evidence.is_empty() {
+        sections.push(format!(
+            "## Completed tool evidence\n{}",
+            tool_evidence.join("\n")
+        ));
+    }
     if !removed_summarized.is_empty() {
-        let history = removed_summarized.iter().map(|index| summarize_context_message(&conversation[*index])).collect::<Vec<_>>();
+        let history = removed_summarized
+            .iter()
+            .map(|index| summarize_context_message(&conversation[*index]))
+            .collect::<Vec<_>>();
         sections.push(format!("## Compacted history\n{}", history.join("\n")));
     }
     let summary = merge_context_summary(previous, &sections.join("\n\n"));
     let mut updated_system = system.clone();
     if let Some(object) = updated_system.as_object_mut() {
-        object.insert("content".into(), Value::String(format!("{base_prompt}{CONTEXT_SUMMARY_HEADER}{summary}")));
+        object.insert(
+            "content".into(),
+            Value::String(format!("{base_prompt}{CONTEXT_SUMMARY_HEADER}{summary}")),
+        );
     }
 
     let mut output_messages = vec![updated_system];
-    output_messages.extend(removed_protected.into_iter().map(|index| conversation[index].clone()));
-    output_messages.extend(retained.into_iter().map(|index| conversation[index].clone()));
-    let archived = removed_summarized.into_iter().map(|index| conversation[index].clone()).collect::<Vec<_>>();
+    output_messages.extend(
+        removed_protected
+            .into_iter()
+            .map(|index| conversation[index].clone()),
+    );
+    output_messages.extend(
+        retained
+            .into_iter()
+            .map(|index| conversation[index].clone()),
+    );
+    let archived = removed_summarized
+        .into_iter()
+        .map(|index| conversation[index].clone())
+        .collect::<Vec<_>>();
     Some(json!({ "messages": output_messages, "archivedMessages": archived }))
 }
 
@@ -768,11 +835,13 @@ pub fn make_context_compaction_snapshot(
     let Some(messages) = messages.as_array() else {
         return Err(Error::from_reason("Conversation must be a JSON array."));
     };
-    let snapshot = make_context_compaction_snapshot(messages, keep_recent_turns.max(1) as usize);
-    snapshot.map(|value| serde_json::to_string(&value)
-        .map_err(|error| Error::from_reason(error.to_string()))).transpose()
+    let snapshot = build_context_compaction_snapshot(messages, keep_recent_turns.max(1) as usize);
+    snapshot
+        .map(|value| {
+            serde_json::to_string(&value).map_err(|error| Error::from_reason(error.to_string()))
+        })
+        .transpose()
 }
-
 
 // ── Session repair and history search ───────────────────────────────────────
 
@@ -806,7 +875,10 @@ fn repair_session_messages_value(messages: Vec<Value>) -> Vec<Value> {
         let mut saved_results: HashMap<String, Value> = HashMap::new();
         let mut next = index + 1;
         while next < messages.len() && message_role(&messages[next]) == "tool" {
-            saved_results.insert(json_text(&messages[next], "id").to_string(), messages[next].clone());
+            saved_results.insert(
+                json_text(&messages[next], "id").to_string(),
+                messages[next].clone(),
+            );
             next += 1;
         }
         for call in calls {
@@ -831,7 +903,9 @@ fn repair_session_messages_value(messages: Vec<Value>) -> Vec<Value> {
 pub fn repair_session_messages(messages_json: String) -> napi::Result<String> {
     let messages: Value = serde_json::from_str(&messages_json)
         .map_err(|error| Error::from_reason(format!("Invalid session messages JSON: {error}")))?;
-    let messages = messages.as_array().cloned()
+    let messages = messages
+        .as_array()
+        .cloned()
         .ok_or_else(|| Error::from_reason("Session messages must be a JSON array."))?;
     serde_json::to_string(&repair_session_messages_value(messages))
         .map_err(|error| Error::from_reason(error.to_string()))
@@ -859,7 +933,8 @@ fn search_session_items(
         return Vec::new();
     }
 
-    let mut candidates = active_messages.into_iter()
+    let mut candidates = active_messages
+        .into_iter()
         .filter(|item| message_role(item) != "system")
         .collect::<Vec<_>>();
     for line in archive_jsonl.lines().filter(|line| !line.trim().is_empty()) {
@@ -876,14 +951,18 @@ fn search_session_items(
     for item in candidates.iter().rev() {
         let body = json_text(item, "content");
         let lower = body.to_lowercase();
-        let Some(byte_index) = lower.find(&needle) else { continue; };
-        let index = body[..byte_index].encode_utf16().count();
+        let Some(byte_index) = lower.find(&needle) else {
+            continue;
+        };
+        let index = lower[..byte_index].encode_utf16().count();
         let body_units = body.encode_utf16().collect::<Vec<_>>();
         let needle_units = needle.encode_utf16().count();
         let start = index.saturating_sub(180);
         let end = (index + needle_units + 420).min(body_units.len());
         let excerpt = String::from_utf16_lossy(&body_units[start..end])
-            .split_whitespace().collect::<Vec<_>>().join(" ");
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
         let excerpt = format!(
             "{}{}{}",
             if start > 0 { "…" } else { "" },
@@ -897,7 +976,9 @@ fn search_session_items(
             "timestamp": timestamp_string(item.get("timestamp").unwrap_or(&Value::Null)),
             "excerpt": excerpt
         }));
-        if matches.len() >= limit { break; }
+        if matches.len() >= limit {
+            break;
+        }
     }
     matches
 }
@@ -913,7 +994,9 @@ pub fn search_session_messages(
 ) -> napi::Result<String> {
     let messages: Value = serde_json::from_str(&messages_json)
         .map_err(|error| Error::from_reason(format!("Invalid session messages JSON: {error}")))?;
-    let messages = messages.as_array().cloned()
+    let messages = messages
+        .as_array()
+        .cloned()
         .ok_or_else(|| Error::from_reason("Session messages must be a JSON array."))?;
     let matches = search_session_items(
         messages,
@@ -926,3 +1009,77 @@ pub fn search_session_messages(
     serde_json::to_string(&matches).map_err(|error| Error::from_reason(error.to_string()))
 }
 
+#[cfg(test)]
+mod context_session_tests {
+    use super::*;
+
+    #[test]
+    fn context_compaction_keeps_objective_current_goal_and_latest_tool_pair() {
+        let messages = vec![
+            json!({"id":"system","role":"system","content":"system prompt"}),
+            json!({"id":"u1","role":"user","content":"original objective"}),
+            json!({"id":"a1","role":"assistant","content":"old response"}),
+            json!({"id":"u2","role":"user","content":"second turn"}),
+            json!({"id":"a2","role":"assistant","content":"older tool call","toolCalls":[{"id":"c1","name":"file:read","arguments":{"path":"a.ts"}}]}),
+            json!({"id":"c1","role":"tool","content":"Status: success"}),
+            json!({"id":"u3","role":"user","content":"current goal"}),
+            json!({"id":"a3","role":"assistant","content":"current response"}),
+        ];
+        let snapshot = build_context_compaction_snapshot(&messages, 1).unwrap();
+        let compacted = snapshot["messages"].as_array().unwrap();
+        let ids = compacted
+            .iter()
+            .map(|message| json_text(message, "id"))
+            .collect::<Vec<_>>();
+        assert!(ids.contains(&"system"));
+        assert!(ids.contains(&"u1"));
+        assert!(ids.contains(&"u3"));
+        assert!(ids.contains(&"a2"));
+        assert!(ids.contains(&"c1"));
+        assert!(compacted[0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("Original objective"));
+        assert_eq!(snapshot["archivedMessages"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn session_repair_inserts_only_missing_tool_results() {
+        let messages = vec![
+            json!({"id":"a1","role":"assistant","content":"","toolCalls":[{"id":"c1","name":"file:read"},{"id":"c2","name":"bash:execute"}]}),
+            json!({"id":"c1","role":"tool","content":"already ran"}),
+            json!({"id":"u1","role":"user","content":"next"}),
+        ];
+        let repaired = repair_session_messages_value(messages);
+        assert_eq!(repaired.len(), 4);
+        assert_eq!(repaired[1]["content"], "already ran");
+        assert_eq!(repaired[2]["id"], "c2");
+        assert!(repaired[2]["content"]
+            .as_str()
+            .unwrap()
+            .contains("No tool result was saved"));
+        assert_eq!(repaired[3]["id"], "u1");
+    }
+
+    #[test]
+    fn history_search_includes_archived_jsonl_and_returns_compact_excerpts() {
+        let active = vec![
+            json!({"id":"u1","role":"user","content":"recent message","timestamp":"2026-01-01T00:00:00.000Z"}),
+        ];
+        let archive = r#"{"id":"u0","role":"assistant","content":"An older archived discovery mentions Rust memory optimization in this project.","timestamp":"2025-12-01T00:00:00.000Z"}"#;
+        let found = search_session_items(
+            active,
+            archive,
+            "rust memory",
+            4,
+            "session-1",
+            "Test session",
+        );
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0]["role"], "assistant");
+        assert!(found[0]["excerpt"]
+            .as_str()
+            .unwrap()
+            .contains("Rust memory"));
+    }
+}

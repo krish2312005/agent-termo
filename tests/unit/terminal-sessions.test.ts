@@ -130,4 +130,23 @@ describe('background terminal sessions', () => {
     expect(first?.output).toContain('FIRST');
     expect(next?.output).toContain('SECOND');
   });
+
+  it('bounds retained terminal output and marks older cursors as truncated', async () => {
+    const session = await startTerminalSession(
+      `node -e "process.stdout.write('x'.repeat(65000) + 'TAIL')"`,
+      process.cwd(),
+    );
+    const deadline = Date.now() + 3_000;
+    let latest = readTerminalSession(session.id, 0);
+    while (latest?.status === 'running' && Date.now() < deadline) {
+      latest = await waitForTerminalSession(session.id, latest.nextCursor, deadline - Date.now());
+    }
+
+    const retained = readTerminalSession(session.id, 0);
+    expect(latest?.status).toBe('exited');
+    expect(retained?.output).toHaveLength(60_000);
+    expect(retained?.output.endsWith('TAIL')).toBe(true);
+    expect(retained?.truncated).toBe(true);
+    expect(retained?.nextCursor).toBe(65_004);
+  });
 });

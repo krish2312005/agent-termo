@@ -21,6 +21,25 @@ export interface CompletionRequestOptions {
 
 const NEMOTRON_3_ULTRA_MODEL = 'nvidia/nemotron-3-ultra-550b-a55b';
 
+export function extractSseDataLine(rawEvent: string): string | undefined {
+	return rawEvent.split(/\r?\n/).find((line) => line.startsWith('data:'));
+}
+
+export function splitSseEvents(buffer: string): { events: string[]; remainder: string } {
+	const events: string[] = [];
+	while (true) {
+		const lfBoundary = buffer.indexOf('\n\n');
+		const crlfBoundary = buffer.indexOf('\r\n\r\n');
+		if (lfBoundary < 0 && crlfBoundary < 0) break;
+		const useCrlf = crlfBoundary >= 0 && (lfBoundary < 0 || crlfBoundary <= lfBoundary);
+		const boundary = useCrlf ? crlfBoundary : lfBoundary;
+		const delimiterLength = useCrlf ? 4 : 2;
+		events.push(buffer.slice(0, boundary));
+		buffer = buffer.slice(boundary + delimiterLength);
+	}
+	return { events, remainder: buffer };
+}
+
 /** NVIDIA's documented chat-template settings for Nemotron 3 Ultra tool use. */
 export function buildNemotronRequestOverrides(model: string, hasTools: boolean, options: CompletionRequestOptions = {}): Record<string, unknown> {
   if (!hasTools || model.toLowerCase() !== NEMOTRON_3_ULTRA_MODEL) return {};
@@ -812,7 +831,7 @@ export class NimClient {
 			let outputTokens = 0;
 			const calls = new Map<number, { id: string; name: string; arguments: string }>();
 			const processEvent = (raw: string): void => {
-				const dataLine = raw.split('\\n').find((line) => line.startsWith('data:'));
+				const dataLine = extractSseDataLine(raw);
 				if (!dataLine) return;
 				const data = JSON.parse(dataLine.slice(5).trim()) as {
 					type?: string; index?: number; error?: { message?: string };
@@ -855,13 +874,9 @@ export class NimClient {
 				if (buffer.length > MAX_STREAM_OUTPUT_CHARACTERS) {
 					throw new MalformedModelOutputError('The provider stream exceeded Agent-Termo\'s buffered-event safety limit.');
 				}
-				let boundary = buffer.indexOf('\n\n');
-				while (boundary >= 0) {
-					const event = buffer.slice(0, boundary);
-					buffer = buffer.slice(boundary + 2);
-					if (event.trim()) processEvent(event);
-					boundary = buffer.indexOf('\n\n');
-				}
+				const parsed = splitSseEvents(buffer);
+				buffer = parsed.remainder;
+				for (const event of parsed.events) if (event.trim()) processEvent(event);
 			}
 			buffer += decoder.decode();
 			if (buffer.trim()) processEvent(buffer);

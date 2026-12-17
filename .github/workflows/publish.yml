@@ -14,9 +14,67 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  build-native:
+    name: Build native addon (${{ matrix.asset }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            asset: linux-x64
+            library: libtermo_core.so
+          - os: ubuntu-24.04-arm
+            asset: linux-arm64
+            library: libtermo_core.so
+          - os: macos-15
+            asset: darwin-arm64
+            library: libtermo_core.dylib
+          - os: macos-15-intel
+            asset: darwin-x64
+            library: libtermo_core.dylib
+          - os: windows-latest
+            asset: win32-x64
+            library: termo_core.dll
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Check Rust formatting
+        run: cargo fmt --check --manifest-path native/termo-core/Cargo.toml
+
+      - name: Test Rust core
+        run: cargo test --locked --manifest-path native/termo-core/Cargo.toml
+
+      - name: Lint Rust core
+        run: cargo clippy --locked --manifest-path native/termo-core/Cargo.toml --all-targets -- -D warnings
+
+      - name: Build native addon
+        run: cargo build --release --locked --manifest-path native/termo-core/Cargo.toml
+
+      - name: Stage Node-API artifact
+        shell: bash
+        run: |
+          cp "native/termo-core/target/release/${{ matrix.library }}" \
+            "native/termo-core/termo_core.${{ matrix.asset }}.node"
+          test -s "native/termo-core/termo_core.${{ matrix.asset }}.node"
+
+      - name: Upload native addon
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-addon-${{ matrix.asset }}
+          path: native/termo-core/termo_core.${{ matrix.asset }}.node
+          if-no-files-found: error
+
   publish:
     name: Validate and publish package
     runs-on: ubuntu-latest
+    needs: build-native
 
     steps:
       - name: Checkout repository
@@ -47,6 +105,21 @@ jobs:
 
       - name: Install dependencies
         run: bun install
+
+      - name: Download native addons for every supported platform
+        uses: actions/download-artifact@v4
+        with:
+          pattern: native-addon-*
+          path: native/termo-core
+          merge-multiple: true
+
+      - name: Verify native addon matrix
+        shell: bash
+        run: |
+          set -euo pipefail
+          for asset in linux-x64 linux-arm64 darwin-arm64 darwin-x64 win32-x64; do
+            test -s "native/termo-core/termo_core.${asset}.node"
+          done
 
       - name: Install Playwright and Chromium for browser integration tests
         run: |
